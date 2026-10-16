@@ -6,6 +6,7 @@
 #include "platform/window_subclass.h"
 #include "wing32/rl_shadow.h"
 #include "wing32/runtime.h"
+#include "wing32/zoom.h"
 
 #include <memory>
 #include <optional>
@@ -61,6 +62,7 @@ void on_window_created(HWND window, const std::string& class_name) {
         window, [](HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam, WNDPROC original) {
             if (msg == WM_DESTROY) {
                 rl_shadow::on_view_destroyed();
+                zoom::on_view_destroyed(hwnd);
                 g_view = nullptr;
             }
             return CallWindowProcA(original, hwnd, msg, wparam, lparam);
@@ -75,6 +77,7 @@ void before_blit(HDC dest, HDC src) {
     if (w == 0) {
         return;
     }
+    zoom::on_view_blit(g_view, w);
     rl_shadow::on_view_blit(g_view, w, src);
 }
 
