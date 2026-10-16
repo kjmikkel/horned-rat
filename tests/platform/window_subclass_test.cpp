@@ -4,6 +4,7 @@
 
 #include <catch2/catch_test_macros.hpp>
 
+#include <memory>
 #include <stdexcept>
 
 // The core mirror of Win32 constants must match <windows.h>.
@@ -70,6 +71,29 @@ TEST_CASE("a subclass can rewrite messages and is removed again", "[window_subcl
     }
     SendMessageA(window, WM_ACTIVATE, WA_INACTIVE, 0);
     CHECK(last_activate(window) == WA_INACTIVE);
+    DestroyWindow(window);
+}
+
+TEST_CASE("an older subclass going away leaves a newer one on the same window in place",
+          "[window_subclass]") {
+    // battle_view replaces its subclass when the game creates the next Map3DClass window, which
+    // can get the old window's handle value: the old subclass must not unhook the new one.
+    const HWND window = hr::test::make_window(100, 100, 50, 50);
+    int seen = 0;
+    auto older = std::make_unique<hr::platform::Subclass>(
+        window, [](HWND w, UINT m, WPARAM wp, LPARAM lp, WNDPROC original) {
+            return CallWindowProcA(original, w, m, wp, lp);
+        });
+    // Answers itself: on one window, its original procedure would be the older subclass's thunk.
+    auto newer = std::make_unique<hr::platform::Subclass>(
+        window, [&seen](HWND, UINT m, WPARAM, LPARAM, WNDPROC) -> LRESULT {
+            seen += m == WM_USER ? 1 : 0;
+            return 0;
+        });
+    older.reset();
+    SendMessageA(window, WM_USER, 0, 0);
+    CHECK(seen == 1);
+    newer.reset();
     DestroyWindow(window);
 }
 
