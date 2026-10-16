@@ -21,6 +21,20 @@ TEST_CASE("the GOG build of GAMEF.DLL has a layout", "[gamef_layout]") {
     CHECK(layout->vp_back == 0xC4);
 }
 
+TEST_CASE("the GOG build has the camera limits and the layout message", "[gamef_layout]") {
+    const auto layout = gamef_layout(kGog);
+    REQUIRE(layout);
+    CHECK(layout->w_zoom_max == 0x327CC);
+    CHECK(layout->w_height_max == 0x327C8);
+    CHECK(layout->w_zoom_step == 0x327E8);
+    CHECK(layout->w_pan_scale == 0x327E0);
+    CHECK(layout->w_pan_max == 0x327DC);
+    CHECK(layout->w_zoom_min == 0x327D4);
+    CHECK(layout->w_height_min == 0x327D0);
+    CHECK(layout->relayout_message == 0x400);
+    CHECK(layout->relayout_wparam == 3);
+}
+
 TEST_CASE("the hash is matched case-insensitively", "[gamef_layout]") {
     CHECK(gamef_layout("E8AFE836E9C99B54A76643B2ADB4EDB52F56A991D53AB8AF60F746129B1132D6"));
 }
