@@ -91,8 +91,9 @@ The log item applies from A1 on. Later milestones add items here (window resizin
       shown normally, not hidden behind the sharp view.
 - [ ] Camera movement and unit movement stay smooth; the sharp view is never behind the rest of
       the picture, and the landscape does not flicker while the camera pans.
-- [ ] `render_scale = 1`: the 3D view looks exactly like vanilla; the log has no `b1:` lines.
-- [ ] `horned-rat.log`: `b1: known GAMEF.DLL build`, `b1: device …`, no `b1: off` line.
+- [ ] `render_scale = 1`: the 3D view looks exactly like vanilla; the log has no `b1:` lines. With
+      `zoom_out = 1` as well, there is no `battle view:` line either.
+- [ ] `horned-rat.log`: `battle view: known GAMEF.DLL build`, `b1: device …`, no `off` line.
 
 ### Stage B1 layouts and detail (from B1.2)
 - [ ] Low 3D detail (game options): the view shows the game's own pixelated look; the log shows

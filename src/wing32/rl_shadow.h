@@ -5,19 +5,18 @@
 #include <windows.h>
 
 #include <cstdint>
-#include <string>
 
 // Stage B1 (spec 2026-10-07 §5.1): when the game blits its battle 3D view, renders the same scene
 // a second time through our own Reality Lab device at the factor the presenter asks for, and
 // publishes the frame for the presenter's overlay.
 namespace hr::wing32::rl_shadow {
 
-// Game thread, after every successful CreateWindowExA in a game module: remembers the
-// Map3DClass window and subclasses it so our device goes before the game's own WM_DESTROY handler.
-void on_window_created(HWND window, const std::string& class_name);
+// Game thread, from battle_view: the game blits its 3D view `view`; `w` is the battle window's
+// data block.
+void on_view_blit(HWND view, std::uintptr_t w, HDC src);
 
-// Game thread, from WinGBitBlt / WinGStretchBlt before the original.
-void before_blit(HDC dest, HDC src);
+// Game thread, from battle_view: the view's WM_DESTROY, before the game's own handler.
+void on_view_destroyed();
 
 // Presenter thread: the factor to render at (1 or less = do not render).
 void set_factor(int factor);

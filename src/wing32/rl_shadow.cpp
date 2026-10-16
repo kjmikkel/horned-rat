@@ -4,10 +4,10 @@
 #include "core/latest.h"
 #include "core/render_scale.h"
 #include "platform/log.h"
-#include "platform/sha256.h"
-#include "platform/window_subclass.h"
 #include "wing32/a2.h"
+#include "wing32/battle_view.h"
 #include "wing32/runtime.h"
+#include "wing32/seh.h"
 
 #include <algorithm>
 #include <array>
@@ -16,7 +16,7 @@
 #include <cstring>
 #include <memory>
 #include <mutex>
-#include <optional>
+#include <string>
 #include <vector>
 
 namespace hr::wing32::rl_shadow {
@@ -45,14 +45,8 @@ struct Device {
     u32 viewport = 0;
 };
 
-enum class State { Unresolved, Off, On };
-
 // Game thread only.
-State g_state = State::Unresolved;
-std::optional<core::GamefLayout> g_layout;
-std::uintptr_t g_base = 0;
-HWND g_view = nullptr;
-std::unique_ptr<platform::Subclass> g_subclass;
+bool g_off = false;
 std::unique_ptr<Device> g_device;
 core::RenderBudget g_budget;
 bool g_logged_half = false;
@@ -63,7 +57,7 @@ core::Latest<core::ShadowFrame> g_frames;
 std::mutex g_stats_mutex;
 Stats g_stats;
 
-template <typename F> F fn(u32 rva) { return reinterpret_cast<F>(g_base + rva); }
+template <typename F> F fn(u32 rva) { return reinterpret_cast<F>(battle_view::base() + rva); }
 
 template <typename T> T read(std::uintptr_t at) {
     T value;
@@ -77,43 +71,15 @@ int align4(int v) { return ((v + 3) / 4) * 4; }
 void __cdecl on_palette(void*, void*, int, int, int, int) {}
 
 void off(const std::string& why) {
-    g_state = State::Off;
+    g_off = true;
     platform::log("b1: off, " + why);
-}
-
-void resolve() {
-    const HMODULE gamef = GetModuleHandleA("GAMEF.DLL");
-    char path[MAX_PATH] = {};
-    if (gamef == nullptr || GetModuleFileNameA(gamef, path, MAX_PATH) == 0) {
-        off("GAMEF.DLL not loaded");
-        return;
-    }
-    const auto hash = platform::sha256_file(path);
-    g_layout = hash ? core::gamef_layout(*hash) : std::nullopt;
-    if (!g_layout) {
-        off("unknown GAMEF.DLL build (sha256 " + hash.value_or("?") + ")");
-        return;
-    }
-    g_base = reinterpret_cast<std::uintptr_t>(gamef);
-    g_state = State::On;
-    platform::log("b1: known GAMEF.DLL build, sharp 3D view available");
-}
-
-// SEH boundary around calls into the game: no objects with destructors in this function.
-template <typename F> bool seh(F&& body) {
-    __try {
-        body();
-        return true;
-    } __except (EXCEPTION_EXECUTE_HANDLER) {
-        return false;
-    }
 }
 
 void destroy_device() {
     if (!g_device) {
         return;
     }
-    const auto& l = *g_layout;
+    const auto& l = battle_view::layout();
     Device* d = g_device.get();
     const bool ok = seh([&] {
         if (d->viewport != 0) {
@@ -130,7 +96,7 @@ void destroy_device() {
 }
 
 bool create_device(std::uintptr_t w, int width, int height, int factor) {
-    const auto& l = *g_layout;
+    const auto& l = battle_view::layout();
     auto device = std::make_unique<Device>();
     device->width = width;
     device->height = height;
@@ -179,10 +145,11 @@ bool create_device(std::uintptr_t w, int width, int height, int factor) {
 
 // Copies the game viewport's projection settings to ours (game thread, inside seh()).
 bool copy_viewport(std::uintptr_t w) {
-    const auto& l = *g_layout;
+    const auto& l = battle_view::layout();
     int object = 0;
-    if (fn<Lookup>(l.lookup_object)(&object, read<u32>(w + l.w_viewport),
-                                    reinterpret_cast<const void*>(g_base + l.viewport_type)) != 0 ||
+    if (fn<Lookup>(l.lookup_object)(
+            &object, read<u32>(w + l.w_viewport),
+            reinterpret_cast<const void*>(battle_view::base() + l.viewport_type)) != 0 ||
         object == 0) {
         return false;
     }
@@ -197,8 +164,8 @@ bool copy_viewport(std::uintptr_t w) {
     return true;
 }
 
-void publish(std::uintptr_t w, HDC src) {
-    const auto& l = *g_layout;
+void publish(HWND view, std::uintptr_t w, HDC src) {
+    const auto& l = battle_view::layout();
     const Device& d = *g_device;
     core::ShadowFrame frame;
     frame.hires = d.bits;
@@ -220,17 +187,13 @@ void publish(std::uintptr_t w, HDC src) {
         frame.palette[i] = (static_cast<std::uint32_t>(quads[i].rgbRed) << 16) |
                            (static_cast<std::uint32_t>(quads[i].rgbGreen) << 8) | quads[i].rgbBlue;
     }
-    frame.view_window = reinterpret_cast<std::uintptr_t>(g_view);
+    frame.view_window = reinterpret_cast<std::uintptr_t>(view);
     frame.time_s = now_s();
     g_frames.publish(std::move(frame));
 }
 
-void render(HDC src) {
-    const auto& l = *g_layout;
-    const auto w = static_cast<std::uintptr_t>(GetWindowLongA(GetParent(g_view), 4));
-    if (w == 0) {
-        return;
-    }
+void render(HWND view, std::uintptr_t w, HDC src) {
+    const auto& l = battle_view::layout();
     if (read<int>(w + l.w_divisor) != 1) {
         if (!g_logged_half) {
             g_logged_half = true;
@@ -247,7 +210,7 @@ void render(HDC src) {
     if (!g_device || g_device->width != width || g_device->height != height ||
         g_device->factor != factor) {
         destroy_device();
-        if (g_state != State::On || !create_device(w, width, height, factor)) {
+        if (g_off || !create_device(w, width, height, factor)) {
             return;
         }
     }
@@ -284,7 +247,7 @@ void render(HDC src) {
         g_stats.max_ms = ms > g_stats.max_ms ? ms : g_stats.max_ms;
         g_stats.factor = factor;
     }
-    publish(w, src);
+    publish(view, w, src);
 }
 
 } // namespace
@@ -294,34 +257,14 @@ double now_s() {
         .count();
 }
 
-void on_window_created(HWND window, const std::string& class_name) {
-    if (settings().config.render_scale == 1 || class_name != "Map3DClass") {
+void on_view_blit(HWND view, std::uintptr_t w, HDC src) {
+    if (g_off || settings().config.render_scale == 1 || !a2::active()) {
         return;
     }
-    if (g_state == State::Unresolved) {
-        resolve();
-    }
-    if (g_state != State::On) {
-        return;
-    }
-    g_view = window;
-    g_subclass = std::make_unique<platform::Subclass>(
-        window, [](HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam, WNDPROC original) {
-            if (msg == WM_DESTROY) {
-                destroy_device();
-                g_view = nullptr;
-            }
-            return CallWindowProcA(original, hwnd, msg, wparam, lparam);
-        });
+    render(view, w, src);
 }
 
-void before_blit(HDC dest, HDC src) {
-    if (g_state != State::On || g_view == nullptr || !a2::active() ||
-        WindowFromDC(dest) != g_view) {
-        return;
-    }
-    render(src);
-}
+void on_view_destroyed() { destroy_device(); }
 
 void set_factor(int factor) { g_factor = factor; }
 
