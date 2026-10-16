@@ -50,6 +50,17 @@ std::optional<int> parse_int_in(std::string_view v, int low, int high) {
     return value;
 }
 
+std::optional<float> parse_float_in(std::string_view v, float low, float high) {
+    float value = 0.0f;
+    const auto [end, ec] =
+        std::from_chars(v.data(), v.data() + v.size(), value, std::chars_format::fixed);
+    // Written so that the nan and inf from_chars accepts fail too.
+    if (ec != std::errc{} || end != v.data() + v.size() || !(value >= low && value <= high)) {
+        return std::nullopt;
+    }
+    return value;
+}
+
 template <typename E>
 std::optional<E> parse_choice(std::string_view v,
                               std::initializer_list<std::pair<std::string_view, E>> choices) {
@@ -117,6 +128,10 @@ constexpr Field kFields[] = {
          }
          return assign(c.render_scale, parse_int_in(v, 1, 4));
      }},
+    {"display.zoom_out",
+     [](Config& c, std::string_view v) {
+         return assign(c.zoom_out, parse_float_in(v, 1.0f, 3.0f));
+     }},
     {"debug.log", [](Config& c, std::string_view v) { return assign(c.log, parse_bool(v)); }},
     {"debug.game_debug",
      [](Config& c, std::string_view v) { return assign(c.game_debug, parse_bool(v)); }},
@@ -168,6 +183,7 @@ aspect       = 4:3         ; 4:3 | stretch
 vsync        = true
 cursor       = scaled      ; scaled (drawn with the picture) | native (Windows cursor)
 render_scale = auto        ; battle 3D view detail: auto | 1 (off, original) | 2 | 3 | 4
+zoom_out     = 3           ; battle camera range: 1 (original) .. 3
 [debug]
 log          = true        ; horned-rat.log
 game_debug   = true        ; capture the game's own OutputDebugStringA output
