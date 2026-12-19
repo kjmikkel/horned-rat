@@ -60,7 +60,7 @@ Write-Output "Patch installed (wing32.dll sha256 $dllHash)."
 if ($NoStart) { return }
 
 try {
-    Invoke-WithGameRegistry -CopyDir $CopyDir -ScriptBlock {
+    Invoke-WithGameRegistry -CopyDir $CopyDir -GogDir $warfb -ScriptBlock {
         $start = @{
             FilePath         = Join-Path $CopyDir 'WHSHR.EXE'
             WorkingDirectory = $CopyDir

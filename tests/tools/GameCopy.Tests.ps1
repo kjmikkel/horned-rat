@@ -179,6 +179,28 @@ Describe 'Invoke-WithGameRegistry' {
         $warned | Should -BeNullOrEmpty
     }
 
+    It 'with -GogDir, warns about a saved value that is not the GOG folder, and still restores it' {
+        New-Item -Path "HKCU:\$key\SaveDir" -Force | Out-Null
+        Set-Item -LiteralPath "HKCU:\$key\SaveDir" -Value 'C:\elsewhere\SAVE'
+        Invoke-WithGameRegistry -CopyDir $copy -GogDir 'C:\gog' -Key $key -ScriptBlock { 1 } -WarningVariable warned -WarningAction SilentlyContinue | Out-Null
+        "$warned" | Should -BeLike "*points at 'C:\elsewhere\SAVE'*'C:\gog\SAVE'*"
+        (Get-Item "HKCU:\$key\SaveDir").GetValue('') | Should -Be 'C:\elsewhere\SAVE'
+    }
+
+    It 'with -GogDir, does not warn when the saved value is the GOG folder (case, trailing slash)' -ForEach @('C:\gog\SAVE\', 'c:\GOG\save') {
+        New-Item -Path "HKCU:\$key\SaveDir" -Force | Out-Null
+        Set-Item -LiteralPath "HKCU:\$key\SaveDir" -Value $_
+        Invoke-WithGameRegistry -CopyDir $copy -GogDir 'C:\gog' -Key $key -ScriptBlock { 1 } -WarningVariable warned -WarningAction SilentlyContinue | Out-Null
+        $warned | Should -BeNullOrEmpty
+    }
+
+    It 'without -GogDir, a sibling folder that merely shares the copy prefix does not warn' {
+        New-Item -Path "HKCU:\$key\SaveDir" -Force | Out-Null
+        Set-Item -LiteralPath "HKCU:\$key\SaveDir" -Value ("$copy" + '2\SAVE')
+        Invoke-WithGameRegistry -CopyDir $copy -Key $key -ScriptBlock { 1 } -WarningVariable warned -WarningAction SilentlyContinue | Out-Null
+        $warned | Should -BeNullOrEmpty
+    }
+
     It 'keys the run created are removed, older ones stay' {
         New-Item -Path "HKCU:\$base" -Force | Out-Null
         Invoke-WithGameRegistry -CopyDir $copy -Key $key -ScriptBlock { 1 } | Out-Null

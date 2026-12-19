@@ -94,6 +94,8 @@ function Invoke-WithGameRegistry {
     param(
         [Parameter(Mandatory)] [string] $CopyDir,
         [Parameter(Mandatory)] [scriptblock] $ScriptBlock,
+        # When given, a saved value that is not the GOG folder is warned about, whoever left it.
+        [string] $GogDir,
         # Relative to HKCU.
         [string] $Key = 'Software\Mindscape\WarHammerFB'
     )
@@ -106,6 +108,18 @@ function Invoke-WithGameRegistry {
         UpdateDir  = Join-Path $CopyDir 'Update'
     }
 
+    $gogFolders = $null
+    if ($GogDir) {
+        $gogFolders = [ordered]@{
+            InstallDir = $GogDir
+            LocalDir   = Join-Path $GogDir 'FILE'
+            RemoteDir  = Join-Path $GogDir 'REMOTE'
+            SaveDir    = Join-Path $GogDir 'SAVE'
+            UpdateDir  = Join-Path $GogDir 'Update'
+        }
+    }
+    $copyPrefix = $CopyDir.TrimEnd('\') + '\'
+
     # Every key on the path, shallowest first: remember which ones the call creates.
     $segments = $Key.Trim('\') -split '\\'
     $pathKeys = for ($i = 1; $i -le $segments.Count; $i++) { 'HKCU:\' + ($segments[0..($i - 1)] -join '\') }
@@ -117,8 +131,14 @@ function Invoke-WithGameRegistry {
         $path = "HKCU:\$Key\$name"
         if (Test-Path -LiteralPath $path) {
             $saved[$name] = [pscustomobject]@{ Existed = $true; Value = (Get-Item -LiteralPath $path).GetValue('') }
-            if ($saved[$name].Value -and ([string] $saved[$name].Value).StartsWith($CopyDir, [System.StringComparison]::OrdinalIgnoreCase)) {
-                Write-Warning "$path already points into the copy ('$($saved[$name].Value)'): an earlier run did not restore the registry. It should normally point at the GOG install."
+            $value = [string] $saved[$name].Value
+            if ($gogFolders) {
+                $expected = $gogFolders[$name]
+                if ($value.TrimEnd('\') -ine $expected.TrimEnd('\')) {
+                    Write-Warning "$path points at '$value', not at '$expected': an earlier run (hr run or run-game.ps1) did not restore the registry, and the game started from GOG Galaxy would use that folder. It is left as it was; set it to '$expected' to fix it."
+                }
+            } elseif ($value -and ($value -ieq $CopyDir -or $value.StartsWith($copyPrefix, [System.StringComparison]::OrdinalIgnoreCase))) {
+                Write-Warning "$path already points into the copy ('$value'): an earlier run did not restore the registry. It should normally point at the GOG install."
             }
         } else {
             $saved[$name] = [pscustomobject]@{ Existed = $false; Value = $null }
