@@ -50,6 +50,17 @@ std::optional<int> parse_int_in(std::string_view v, int low, int high) {
     return value;
 }
 
+std::optional<float> parse_float_in(std::string_view v, float low, float high) {
+    float value = 0.0f;
+    const auto [end, ec] =
+        std::from_chars(v.data(), v.data() + v.size(), value, std::chars_format::fixed);
+    // Written so that the nan and inf from_chars accepts fail too.
+    if (ec != std::errc{} || end != v.data() + v.size() || !(value >= low && value <= high)) {
+        return std::nullopt;
+    }
+    return value;
+}
+
 template <typename E>
 std::optional<E> parse_choice(std::string_view v,
                               std::initializer_list<std::pair<std::string_view, E>> choices) {
@@ -117,11 +128,33 @@ constexpr Field kFields[] = {
          }
          return assign(c.render_scale, parse_int_in(v, 1, 4));
      }},
+    {"display.zoom_out",
+     [](Config& c, std::string_view v) {
+         return assign(c.zoom_out, parse_float_in(v, 1.0f, 3.0f));
+     }},
     {"debug.log", [](Config& c, std::string_view v) { return assign(c.log, parse_bool(v)); }},
     {"debug.game_debug",
      [](Config& c, std::string_view v) { return assign(c.game_debug, parse_bool(v)); }},
     {"debug.message_census",
      [](Config& c, std::string_view v) { return assign(c.message_census, parse_bool(v)); }},
+    {"debug.screenshot_key",
+     [](Config& c, std::string_view v) {
+         const auto s = to_lower(v);
+         if (s == "none") {
+             c.screenshot_key = 0;
+             return true;
+         }
+         // F1..F12 -> VK_F1 (0x70) .. VK_F12 (0x7B); core stays free of <windows.h>.
+         if (s.size() < 2 || s[0] != 'f') {
+             return false;
+         }
+         int n = 0;
+         if (!parse_int(std::string_view(s).substr(1), n) || n < 1 || n > 12) {
+             return false;
+         }
+         c.screenshot_key = 0x70 + n - 1;
+         return true;
+     }},
 };
 
 const Field* find_field(std::string_view name) {
@@ -168,10 +201,13 @@ aspect       = 4:3         ; 4:3 | stretch
 vsync        = true
 cursor       = scaled      ; scaled (drawn with the picture) | native (Windows cursor)
 render_scale = auto        ; battle 3D view detail: auto | 1 (off, original) | 2 | 3 | 4
+zoom_out     = 3           ; battle camera range: 1 (original) .. 3
 [debug]
 log          = true        ; horned-rat.log
 game_debug   = true        ; capture the game's own OutputDebugStringA output
 message_census = false     ; log which messages the game's windows receive (diagnostics)
+screenshot_key = F11       ; saves the window and the game frame as PNGs: F1..F12 | none
+; (avoid F10, it opens the window menu mode, and F12, the debugger-break key)
 )ini";
 }
 

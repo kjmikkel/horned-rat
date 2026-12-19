@@ -15,7 +15,9 @@ Subclass::Subclass(HWND window, Handler handler) : window_(window), handler_(std
 }
 
 Subclass::~Subclass() {
-    if (IsWindow(window_)) {
+    // Only while the window is still ours: a newer subclass may own it, e.g. a new window that got
+    // our destroyed window's handle value.
+    if (IsWindow(window_) && GetPropA(window_, kProperty) == this) {
         SetWindowLongPtrA(window_, GWLP_WNDPROC, reinterpret_cast<LONG_PTR>(original_));
         RemovePropA(window_, kProperty);
     }

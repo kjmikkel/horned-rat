@@ -5,8 +5,9 @@ result of each item in the PR or release notes. Never commit game logs or screen
 
 ## Setup
 1. `. ./tools/vsenv.ps1; cmake --preset x86-release; cmake --build --preset x86-release`
-2. `./tools/install.ps1 -GameDir '<GOG game folder>' -SourceDll build/x86-release/bin/wing32.dll`
-3. Launch the game from GOG Galaxy.
+2. `./tools/run-game.ps1 -GogDir '<GOG game folder>'` mirrors the game into `build/game/`, installs
+   the build there and starts it. The GOG install is never touched; the copy's `horned-rat.ini`
+   and `horned-rat.log` are in `build/game/`.
 
 ## Checklist
 - [ ] Intro/video plays (or can be skipped) without a crash.
@@ -16,8 +17,10 @@ result of each item in the PR or release notes. Never commit game logs or screen
 - [ ] A palette effect (fade to/from black between screens) looks correct.
 - [ ] Save the game, quit to the menu, load the save.
 - [ ] Quit the game normally; no error dialog.
-- [ ] `horned-rat.log` exists in `WARFB\` and has no `exception` lines.
-- [ ] Uninstall: `./tools/install.ps1 -GameDir '<GOG game folder>' -Uninstall`; the game still starts.
+- [ ] `horned-rat.log` exists in `build/game/` and has no `exception` lines.
+- [ ] Player installer: copy GOG's `WARFB` folder elsewhere (no `wing32_orig.dll` in it), run
+      `./tools/install.ps1 -GameDir <that copy>`, then `-Uninstall`; check the DLLs are swapped and
+      then restored. Do not launch the scratch exe: it would read GOG's folders via the registry.
 
 ### A2 presenter (from A2.1)
 - [ ] The game appears in a "Shadow of the Horned Rat" window; the original game window is not visible.
@@ -91,8 +94,9 @@ The log item applies from A1 on. Later milestones add items here (window resizin
       shown normally, not hidden behind the sharp view.
 - [ ] Camera movement and unit movement stay smooth; the sharp view is never behind the rest of
       the picture, and the landscape does not flicker while the camera pans.
-- [ ] `render_scale = 1`: the 3D view looks exactly like vanilla; the log has no `b1:` lines.
-- [ ] `horned-rat.log`: `b1: known GAMEF.DLL build`, `b1: device …`, no `b1: off` line.
+- [ ] `render_scale = 1`: the 3D view looks exactly like vanilla; the log has no `b1:` lines. With
+      `zoom_out = 1` as well, there is no `battle view:` line either.
+- [ ] `horned-rat.log`: `battle view: known GAMEF.DLL build`, `b1: device …`, no `off` line.
 
 ### Stage B1 layouts and detail (from B1.2)
 - [ ] Low 3D detail (game options): the view shows the game's own pixelated look; the log shows
@@ -102,3 +106,18 @@ The log item applies from A1 on. Later milestones add items here (window resizin
       (`1248x592` at x2, `1872x888` at x3); switching back leaves no overlay at the old size.
 - [ ] `horned-rat.log`: the `3D view xK` lines stay far under 50 ms avg (also wide at x3), and no
       `b1: second render too slow` line in normal play.
+
+### Debug screenshot
+- [ ] F11 in the menus: `screenshots/` next to the DLL gets `hr-…-window.png` and `hr-…-game.png`
+      (the window as presented, and the game's own frame); the log shows one `shot:` line ending
+      `camera none`.
+- [ ] F11 in a battle: both PNGs are right (the window one includes the sharp 3D view and the
+      cursor); the `shot:` line has `camera Z … (min …, max …), height …..…` and `render xK`.
+      The camera is read only while the battle view is active, which needs `render_scale != 1`
+      or `zoom_out > 1` and the known GAMEF.DLL build; otherwise a battle shot says `camera none`,
+      and that is expected. The window PNG shows the cursor only with `cursor = scaled` and the
+      cursor inside the window.
+- [ ] Holding F11 saves one shot only, and the game never sees the key.
+- [ ] `screenshot_key = none`: F11 reaches the game, nothing is saved, no `shot:` line. The log
+      shows `presenter: screenshot key none` at start (`F11` by default).
+- [ ] Do not bind F10 or F12: F10 opens the window's menu mode, and F12 is the debugger-break key.

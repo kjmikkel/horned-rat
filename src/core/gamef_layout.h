@@ -37,6 +37,15 @@ struct GamefLayout {
     std::uint32_t w_active_width;
     std::uint32_t w_active_height;
     std::uint32_t w_divisor;
+    // Camera limits (floats, Stage B2 spec §2).
+    std::uint32_t w_zoom;
+    std::uint32_t w_zoom_max;
+    std::uint32_t w_height_max;
+    std::uint32_t w_zoom_step;
+    std::uint32_t w_pan_scale;
+    std::uint32_t w_pan_max;
+    std::uint32_t w_zoom_min;
+    std::uint32_t w_height_min;
     // Viewport object.
     std::uint32_t vp_back;
     std::uint32_t vp_front;
@@ -46,6 +55,9 @@ struct GamefLayout {
     std::uint32_t vp_plane_b;
     std::uint32_t vp_plane_c;
     std::uint32_t vp_plane_d;
+    // Map3DClass message that re-applies the layout and recomputes the far clip.
+    std::uint32_t relayout_message;
+    std::uint32_t relayout_wparam;
 };
 
 // The layout for the GAMEF.DLL whose SHA-256 is `sha256_hex` (any case), or nullopt.

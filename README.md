@@ -19,6 +19,11 @@ obtained copy of the game (e.g. the GOG release) is required to use anything her
 
 Planning. See `docs/` as the design takes shape.
 
+## Testing a build
+
+`./tools/run-game.ps1 -GogDir '<GOG game folder>'` runs the patch from its own copy of the game in
+`build/game/`, leaving the GOG install untouched. `tools/install.ps1` is the installer for players.
+
 ## Legal
 
 Warhammer and Shadow of the Horned Rat are trademarks of their respective owners.
