@@ -6,6 +6,7 @@
 
 #include <wincodec.h>
 #include <windows.h>
+#include <wrl/client.h>
 
 #include <cstdint>
 #include <filesystem>
@@ -15,23 +16,11 @@
 namespace {
 
 using hr::platform::write_png;
+using Microsoft::WRL::ComPtr;
 
 struct Decoded {
     hr::core::Size size;
     std::vector<std::uint32_t> pixels; // 0xAARRGGBB
-};
-
-template <typename T> struct ComPtr {
-    T* p = nullptr;
-    ComPtr() = default;
-    ComPtr(const ComPtr&) = delete;
-    ComPtr& operator=(const ComPtr&) = delete;
-    ~ComPtr() {
-        if (p)
-            p->Release();
-    }
-    T** put() { return &p; }
-    T* operator->() const { return p; }
 };
 
 // Test-only: decode a PNG to 32bppBGRA with WIC.
@@ -41,15 +30,16 @@ Decoded read_png_bgra(const std::filesystem::path& path) {
     {
         ComPtr<IWICImagingFactory> factory;
         REQUIRE(SUCCEEDED(CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER,
-                                           IID_PPV_ARGS(factory.put()))));
+                                           IID_PPV_ARGS(factory.GetAddressOf()))));
         ComPtr<IWICBitmapDecoder> decoder;
-        REQUIRE(SUCCEEDED(factory->CreateDecoderFromFilename(
-            path.c_str(), nullptr, GENERIC_READ, WICDecodeMetadataCacheOnDemand, decoder.put())));
+        REQUIRE(SUCCEEDED(factory->CreateDecoderFromFilename(path.c_str(), nullptr, GENERIC_READ,
+                                                             WICDecodeMetadataCacheOnDemand,
+                                                             decoder.GetAddressOf())));
         ComPtr<IWICBitmapFrameDecode> frame;
-        REQUIRE(SUCCEEDED(decoder->GetFrame(0, frame.put())));
+        REQUIRE(SUCCEEDED(decoder->GetFrame(0, frame.GetAddressOf())));
         ComPtr<IWICFormatConverter> converter;
-        REQUIRE(SUCCEEDED(factory->CreateFormatConverter(converter.put())));
-        REQUIRE(SUCCEEDED(converter->Initialize(frame.p, GUID_WICPixelFormat32bppBGRA,
+        REQUIRE(SUCCEEDED(factory->CreateFormatConverter(converter.GetAddressOf())));
+        REQUIRE(SUCCEEDED(converter->Initialize(frame.Get(), GUID_WICPixelFormat32bppBGRA,
                                                 WICBitmapDitherTypeNone, nullptr, 0.0,
                                                 WICBitmapPaletteTypeCustom)));
         UINT w = 0, h = 0;

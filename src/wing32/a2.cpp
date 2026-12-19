@@ -339,6 +339,12 @@ void take_shot(platform::D3DPresenter& d3d, const platform::WindowCapture& captu
                core::Size client, int render_factor) {
     static int count = 0;
     std::vector<std::filesystem::path> written;
+    const auto discard = [&written] {
+        for (const auto& path : written) {
+            std::error_code ignored;
+            std::filesystem::remove(path, ignored);
+        }
+    };
     try {
         SYSTEMTIME now;
         GetLocalTime(&now);
@@ -358,7 +364,10 @@ void take_shot(platform::D3DPresenter& d3d, const platform::WindowCapture& captu
         written.push_back(dir / info.window_file);
         const std::vector<std::uint32_t> window_pixels = d3d.read_back();
         if (!core::pixels_fit(window_pixels.size(), client)) {
-            throw std::runtime_error("window read-back failed");
+            throw std::runtime_error("window read-back failed (got " +
+                                     std::to_string(window_pixels.size()) + " pixels, expected " +
+                                     std::to_string(client.width) + "x" +
+                                     std::to_string(client.height) + ")");
         }
         if (!platform::write_png(written.back(), window_pixels.data(), client, error)) {
             throw std::runtime_error(error);
@@ -369,16 +378,10 @@ void take_shot(platform::D3DPresenter& d3d, const platform::WindowCapture& captu
         }
         platform::log(core::shot_line(info));
     } catch (const std::exception& e) {
-        for (const auto& path : written) {
-            std::error_code ignored;
-            std::filesystem::remove(path, ignored);
-        }
+        discard();
         platform::log(std::string("shot: failed, ") + e.what());
     } catch (...) {
-        for (const auto& path : written) {
-            std::error_code ignored;
-            std::filesystem::remove(path, ignored);
-        }
+        discard();
         platform::log("shot: failed, unknown error");
     }
 }

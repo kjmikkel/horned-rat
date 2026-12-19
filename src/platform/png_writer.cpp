@@ -2,12 +2,15 @@
 
 #include <wincodec.h>
 #include <windows.h>
+#include <wrl/client.h>
 
 #include <cstdio>
 #include <vector>
 
 namespace hr::platform {
 namespace {
+
+using Microsoft::WRL::ComPtr;
 
 // Balances CoInitializeEx; RPC_E_CHANGED_MODE means COM is already up in another mode: carry on.
 class ComScope {
@@ -23,23 +26,6 @@ class ComScope {
 
   private:
     HRESULT hr_;
-};
-
-template <typename T> class ComPtr {
-  public:
-    ComPtr() = default;
-    ComPtr(const ComPtr&) = delete;
-    ComPtr& operator=(const ComPtr&) = delete;
-    ~ComPtr() {
-        if (ptr_)
-            ptr_->Release();
-    }
-    T** put() { return &ptr_; }
-    T* get() const { return ptr_; }
-    T* operator->() const { return ptr_; }
-
-  private:
-    T* ptr_ = nullptr;
 };
 
 bool fail(std::string& error, const char* step, HRESULT result) {
@@ -65,12 +51,12 @@ bool write_png(const std::filesystem::path& path, const std::uint32_t* bgra, cor
 
     ComPtr<IWICImagingFactory> factory;
     HRESULT result = CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER,
-                                      IID_PPV_ARGS(factory.put()));
+                                      IID_PPV_ARGS(factory.GetAddressOf()));
     if (FAILED(result))
         return fail(error, "create WIC factory", result);
 
     ComPtr<IWICStream> stream;
-    result = factory->CreateStream(stream.put());
+    result = factory->CreateStream(stream.GetAddressOf());
     if (FAILED(result))
         return fail(error, "create WIC stream", result);
     result = stream->InitializeFromFilename(path.c_str(), GENERIC_WRITE);
@@ -78,15 +64,15 @@ bool write_png(const std::filesystem::path& path, const std::uint32_t* bgra, cor
         return fail(error, "open output file", result);
 
     ComPtr<IWICBitmapEncoder> encoder;
-    result = factory->CreateEncoder(GUID_ContainerFormatPng, nullptr, encoder.put());
+    result = factory->CreateEncoder(GUID_ContainerFormatPng, nullptr, encoder.GetAddressOf());
     if (FAILED(result))
         return fail(error, "create PNG encoder", result);
-    result = encoder->Initialize(stream.get(), WICBitmapEncoderNoCache);
+    result = encoder->Initialize(stream.Get(), WICBitmapEncoderNoCache);
     if (FAILED(result))
         return fail(error, "initialize PNG encoder", result);
 
     ComPtr<IWICBitmapFrameEncode> frame;
-    result = encoder->CreateNewFrame(frame.put(), nullptr);
+    result = encoder->CreateNewFrame(frame.GetAddressOf(), nullptr);
     if (FAILED(result))
         return fail(error, "create PNG frame", result);
     result = frame->Initialize(nullptr);

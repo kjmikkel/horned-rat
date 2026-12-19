@@ -110,6 +110,11 @@ The log item applies from A1 on. Later milestones add items here (window resizin
       `camera none`.
 - [ ] F11 in a battle: both PNGs are right (the window one includes the sharp 3D view and the
       cursor); the `shot:` line has `camera Z … (min …, max …), height …..…` and `render xK`.
+      The camera is read only while the battle view is active, which needs `render_scale != 1`
+      or `zoom_out > 1` and the known GAMEF.DLL build; otherwise a battle shot says `camera none`,
+      and that is expected. The window PNG shows the cursor only with `cursor = scaled` and the
+      cursor inside the window.
 - [ ] Holding F11 saves one shot only, and the game never sees the key.
 - [ ] `screenshot_key = none`: F11 reaches the game, nothing is saved, no `shot:` line. The log
       shows `presenter: screenshot key none` at start (`F11` by default).
+- [ ] Do not bind F10 or F12: F10 opens the window's menu mode, and F12 is the debugger-break key.
