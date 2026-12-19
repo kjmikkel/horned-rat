@@ -33,12 +33,12 @@ Describe 'run-game.ps1' {
     }
 
     It 'refuses a missing source DLL before touching anything' {
-        { & $RunGame -GogDir $fakeGameRoot -SourceDll 'nope.dll' -CopyDir $copy -NoStart -OriginalWingHash $fakeHash } | Should -Throw
+        { & $RunGame -GogDir $fakeGameRoot -SourceDll 'nope.dll' -CopyDir $copy -NoStart -OriginalWingHash $fakeHash } | Should -Throw -ExpectedMessage '*Proxy DLL not found*'
         Test-Path $copy | Should -BeFalse
     }
 
     It 'refuses a folder that is not the game' {
-        { & $RunGame -GogDir $TestDrive -SourceDll $proxy -CopyDir $copy -NoStart -OriginalWingHash $fakeHash } | Should -Throw
+        { & $RunGame -GogDir $TestDrive -SourceDll $proxy -CopyDir $copy -NoStart -OriginalWingHash $fakeHash } | Should -Throw -ExpectedMessage '*WHSHR.EXE not found*'
         Test-Path $copy | Should -BeFalse
     }
 }
