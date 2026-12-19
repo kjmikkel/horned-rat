@@ -7,6 +7,9 @@ $ErrorActionPreference = 'Stop'
 # SHA-256 of the original WinG wing32.dll, as in install.ps1.
 $script:OriginalWingHash = 'dfc3a949141dad973ad2eb4b66e3c8dc8dc7851fe8f360cd42697aab439d70c0'
 
+# SHA-256 of GOG's GAMEF.DLL; must equal kGogSha256 in src/core/gamef_layout.cpp (a test checks).
+$script:GogGamefSha256 = 'e8afe836e9c99b54a76643b2adb4edb52f56a991d53ab8af60f746129b1132d6'
+
 # Top-level names the mirror never copies: the patch's files and the patch's own output.
 $script:MirrorSkip = @('wing32.dll', 'wing32_orig.dll', 'horned-rat.*')
 
@@ -82,6 +85,39 @@ function Install-PatchIntoCopy {
     New-Item -ItemType Directory -Path $CopyDir -Force | Out-Null
     Copy-Item -LiteralPath $gogWing -Destination (Join-Path $CopyDir 'wing32_orig.dll') -Force
     Copy-Item -LiteralPath $SourceDll -Destination (Join-Path $CopyDir 'wing32.dll') -Force
+}
+
+function Get-BuildStamp {
+    <#
+    .SYNOPSIS
+    Hashes what a run will use: the patch just built, the wing32.dll in the copy and the copy's
+    GAMEF.DLL (GOG's or a rebuilt one). Hashes are lower-case hex.
+    #>
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)] [string] $CopyDir,
+        [Parameter(Mandatory)] [string] $SourceDll,
+        [string] $GogGamefSha256 = $script:GogGamefSha256
+    )
+
+    function Get-Sha256([string] $Path) {
+        (Get-FileHash -LiteralPath $Path -Algorithm SHA256).Hash.ToLowerInvariant()
+    }
+
+    $gamef = Join-Path $CopyDir 'GAMEF.DLL'
+    $gamefHash = $null
+    $kind = 'missing'
+    if (Test-Path -LiteralPath $gamef -PathType Leaf) {
+        $gamefHash = Get-Sha256 $gamef
+        $kind = if ($gamefHash -eq $GogGamefSha256.ToLowerInvariant()) { 'GOG' } else { 'rebuilt' }
+    }
+
+    [pscustomobject]@{
+        PatchSha256     = Get-Sha256 $SourceDll
+        InstalledSha256 = Get-Sha256 (Join-Path $CopyDir 'wing32.dll')
+        GamefSha256     = $gamefHash
+        GamefKind       = $kind
+    }
 }
 
 # The five path subkeys the game reads under its registry key; the journal holds exactly these.
@@ -386,4 +422,4 @@ public static extern bool RemoveFontResourceW(string lpFileName);
     $removed
 }
 
-Export-ModuleMember -Function Sync-GameCopy, Test-OriginalWing, Install-PatchIntoCopy, Invoke-WithGameRegistry, Get-RegistryJournalPath, Restore-RegistryFromJournal, Remove-GameFonts
+Export-ModuleMember -Function Sync-GameCopy, Test-OriginalWing, Install-PatchIntoCopy, Invoke-WithGameRegistry, Get-RegistryJournalPath, Restore-RegistryFromJournal, Remove-GameFonts, Get-BuildStamp

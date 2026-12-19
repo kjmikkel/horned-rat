@@ -514,3 +514,60 @@ Describe 'Remove-GameFonts' {
         Remove-GameFonts -CopyDir $copy -Remover { $true } | Should -Be 0
     }
 }
+
+Describe 'Get-BuildStamp' {
+    BeforeEach {
+        $root = Join-Path $TestDrive ([guid]::NewGuid())
+        $copy = Join-Path $root 'copy'
+        $proxy = Join-Path $root 'proxy.dll'
+        New-TestFile $proxy 'proxy wing'
+    }
+
+    It 'reports equal patch and installed hashes after the patch is installed' {
+        $gog = Join-Path $root 'gog'
+        New-TestFile (Join-Path $gog 'wing32.dll') 'original wing'
+        Install-PatchIntoCopy -GogDir $gog -CopyDir $copy -SourceDll $proxy -OriginalWingHash (Get-Hash (Join-Path $gog 'wing32.dll'))
+        $stamp = Get-BuildStamp -CopyDir $copy -SourceDll $proxy
+        $stamp.PatchSha256 | Should -Be (Get-Hash $proxy)
+        $stamp.InstalledSha256 | Should -Be $stamp.PatchSha256
+        $stamp.PatchSha256 | Should -Match '^[0-9a-f]{64}$'
+    }
+
+    It 'reports a different installed hash when the copy holds other bytes' {
+        New-TestFile (Join-Path $copy 'wing32.dll') 'something else'
+        $stamp = Get-BuildStamp -CopyDir $copy -SourceDll $proxy
+        $stamp.InstalledSha256 | Should -Be (Get-Hash (Join-Path $copy 'wing32.dll'))
+        $stamp.InstalledSha256 | Should -Not -Be $stamp.PatchSha256
+    }
+
+    It 'calls a GAMEF.DLL with the given GOG hash GOG, in lower case hex' {
+        New-TestFile (Join-Path $copy 'wing32.dll') 'x'
+        New-TestFile (Join-Path $copy 'GAMEF.DLL') 'gog gamef'
+        $hash = Get-Hash (Join-Path $copy 'GAMEF.DLL')
+        $stamp = Get-BuildStamp -CopyDir $copy -SourceDll $proxy -GogGamefSha256 $hash.ToUpperInvariant()
+        $stamp.GamefSha256 | Should -Be $hash
+        $stamp.GamefKind | Should -Be 'GOG'
+    }
+
+    It 'calls any other GAMEF.DLL rebuilt' {
+        New-TestFile (Join-Path $copy 'wing32.dll') 'x'
+        New-TestFile (Join-Path $copy 'GAMEF.DLL') 'my own build'
+        $stamp = Get-BuildStamp -CopyDir $copy -SourceDll $proxy -GogGamefSha256 ('0' * 64)
+        $stamp.GamefKind | Should -Be 'rebuilt'
+        $stamp.GamefSha256 | Should -Be (Get-Hash (Join-Path $copy 'GAMEF.DLL'))
+    }
+
+    It 'reports a missing GAMEF.DLL as missing, with no hash' {
+        New-TestFile (Join-Path $copy 'wing32.dll') 'x'
+        $stamp = Get-BuildStamp -CopyDir $copy -SourceDll $proxy
+        $stamp.GamefKind | Should -Be 'missing'
+        $stamp.GamefSha256 | Should -BeNullOrEmpty
+    }
+
+    It 'knows the GOG GAMEF.DLL hash the C++ side checks' {
+        $cpp = Get-Content -Raw -LiteralPath (Join-Path $PSScriptRoot '..\..\src\core\gamef_layout.cpp')
+        $cpp -match 'kGogSha256 =\s*"([0-9a-f]{64})"' | Should -BeTrue
+        # The module's default for -GogGamefSha256.
+        (& (Get-Module GameCopy) { $script:GogGamefSha256 }) | Should -Be $Matches[1]
+    }
+}

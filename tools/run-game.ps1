@@ -54,8 +54,16 @@ Write-Output "Game copy: $($copied.Count) file(s) copied into '$CopyDir'."
 $install = @{ GogDir = $warfb; CopyDir = $CopyDir; SourceDll = $SourceDll }
 if ($OriginalWingHash) { $install['OriginalWingHash'] = $OriginalWingHash }
 Install-PatchIntoCopy @install
-$dllHash = (Get-FileHash -LiteralPath $SourceDll -Algorithm SHA256).Hash.ToLowerInvariant().Substring(0, 12)
-Write-Output "Patch installed (wing32.dll sha256 $dllHash)."
+$stamp = Get-BuildStamp -CopyDir $CopyDir -SourceDll $SourceDll
+if ($stamp.InstalledSha256 -ne $stamp.PatchSha256) {
+    throw "the copy's wing32.dll is not the build just made (sha256 $($stamp.InstalledSha256.Substring(0, 12)) against $($stamp.PatchSha256.Substring(0, 12))): is the game still running and holding it?"
+}
+$gamefText = switch ($stamp.GamefKind) {
+    'GOG'     { "GAMEF.DLL $($stamp.GamefSha256.Substring(0, 12)) (GOG build)" }
+    'rebuilt' { "GAMEF.DLL $($stamp.GamefSha256.Substring(0, 12)) (rebuilt: the patch's battle view is off for it)" }
+    default   { 'GAMEF.DLL missing' }
+}
+Write-Output "Build stamp: patch $($stamp.PatchSha256.Substring(0, 12)), $gamefText"
 
 if ($NoStart) { return }
 
