@@ -356,7 +356,11 @@ void take_shot(platform::D3DPresenter& d3d, const platform::WindowCapture& captu
         std::filesystem::create_directories(dir);
         std::string error;
         written.push_back(dir / info.window_file);
-        if (!platform::write_png(written.back(), d3d.read_back().data(), client, error)) {
+        const std::vector<std::uint32_t> window_pixels = d3d.read_back();
+        if (!core::pixels_fit(window_pixels.size(), client)) {
+            throw std::runtime_error("window read-back failed");
+        }
+        if (!platform::write_png(written.back(), window_pixels.data(), client, error)) {
             throw std::runtime_error(error);
         }
         written.push_back(dir / info.game_file);

@@ -47,3 +47,11 @@ TEST_CASE("a line without a camera says camera none", "[screenshot]") {
     CHECK(shot_line(i) == "shot: a-window.png, a-game.png; client 1280x960, game 640x480, "
                           "render x1; camera none");
 }
+
+TEST_CASE("a read-back holds exactly one pixel per client pixel", "[screenshot]") {
+    CHECK(pixels_fit(1280 * 960, {1280, 960}));
+    CHECK_FALSE(pixels_fit(0, {1280, 960}));
+    CHECK_FALSE(pixels_fit(1280 * 960 - 1, {1280, 960}));
+    CHECK_FALSE(pixels_fit(1280 * 960 + 1, {1280, 960}));
+    CHECK_FALSE(pixels_fit(0, {0, 0}));
+}

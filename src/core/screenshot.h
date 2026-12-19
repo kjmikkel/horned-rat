@@ -2,6 +2,7 @@
 
 #include "core/geometry.h"
 
+#include <cstddef>
 #include <cstdint>
 #include <optional>
 #include <string>
@@ -37,5 +38,8 @@ struct ShotInfo {
 // "shot: a-window.png, a-game.png; client 1280x960, game 640x480, render x2;
 //  camera Z 50.00 (min 5.00, max 106.08), height 2.00..90.50" (or "camera none")
 std::string shot_line(const ShotInfo& info);
+
+// True when a read-back of `count` pixels is a non-empty image of exactly `size`.
+bool pixels_fit(std::size_t count, Size size);
 
 } // namespace hr::core

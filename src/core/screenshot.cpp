@@ -46,4 +46,9 @@ std::string shot_line(const ShotInfo& i) {
     return line + text;
 }
 
+bool pixels_fit(std::size_t count, Size size) {
+    return size.width > 0 && size.height > 0 &&
+           count == static_cast<std::size_t>(size.width) * static_cast<std::size_t>(size.height);
+}
+
 } // namespace hr::core
