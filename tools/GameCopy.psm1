@@ -161,11 +161,19 @@ function Read-RegistryJournal {
         $key = ([string] (Get-JournalField $json 'key')).Trim('\')
         if (-not $key) { throw 'no key' }
         $processId = [int] (Get-JournalField $json 'pid')
+        # pid 0 is the Idle process, whose start time cannot be read: it would count as alive for ever.
+        if ($processId -le 0) { throw 'journal has no valid pid' }
 
         # ConvertFrom-Json turns an ISO date into a [datetime]; accept a string too.
         $start = Get-JournalField $json 'processStart'
         if ($start -is [datetime]) {
-            $start = $start.ToUniversalTime()
+            # pwsh 7 gives a value without a zone Kind Unspecified, and ToUniversalTime() would read that as
+            # local time. The writers use UTC, as the string branch below does.
+            if ($start.Kind -eq [DateTimeKind]::Unspecified) {
+                $start = [datetime]::SpecifyKind($start, [DateTimeKind]::Utc)
+            } else {
+                $start = $start.ToUniversalTime()
+            }
         } else {
             $start = [datetime]::Parse([string] $start, [cultureinfo]::InvariantCulture,
                 [System.Globalization.DateTimeStyles]::AdjustToUniversal -bor [System.Globalization.DateTimeStyles]::AssumeUniversal)
@@ -300,7 +308,7 @@ function Invoke-WithGameRegistry {
     $earlier = Read-RegistryJournal -JournalPath $JournalPath
     if ($earlier) {
         if (Test-JournalLauncherAlive -Journal $earlier) {
-            throw "another launcher ($($earlier.Launcher), pid $($earlier.Pid)) is running on this game; nothing was changed"
+            throw "another launcher ($($earlier.Launcher), pid $($earlier.Pid)) is running on this game; nothing was changed. If no launcher is running, delete '$JournalPath'"
         }
         if (@(Restore-RegistryFromJournal -JournalPath $JournalPath).Count -gt 0) {
             Write-Warning "restored the registry from an earlier run ($($earlier.Launcher), pid $($earlier.Pid)) that was killed"

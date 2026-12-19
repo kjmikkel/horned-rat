@@ -359,6 +359,8 @@ Describe 'Invoke-WithGameRegistry' {
         $state = @{ Ran = $false }
         { Invoke-WithGameRegistry -CopyDir $copy -Key $key -ScriptBlock { $state.Ran = $true } } |
             Should -Throw "*another launcher (test-launcher, pid $PID) is running on this game; nothing was changed*"
+        { Invoke-WithGameRegistry -CopyDir $copy -Key $key -ScriptBlock { $state.Ran = $true } } |
+            Should -Throw "*If no launcher is running, delete '$journal'*"
         $state.Ran | Should -BeFalse
         (Get-Item "HKCU:\$key\SaveDir").GetValue('') | Should -Be 'C:\copy\SAVE'
         "HKCU:\$key\LocalDir" | Should -Not -Exist
@@ -371,6 +373,40 @@ Describe 'Invoke-WithGameRegistry' {
             SaveDir = @{ existed = $true; value = 'C:\gog\SAVE' }
         }
         { Invoke-WithGameRegistry -CopyDir $copy -Key $key -ScriptBlock { 1 } } | Should -Throw '*another launcher*'
+    }
+
+    It 'a processStart without a zone is read as UTC, so a live launcher is not judged dead' {
+        # Written raw, as the Python launcher might: no Z. pwsh 7 turns this into a [datetime] of Kind
+        # Unspecified, which must not be read as local time (off by the UTC offset on any other zone).
+        Set-TestRegistryValue "HKCU:\$key\SaveDir" 'C:\copy\SAVE'
+        $stamp = (Get-Process -Id $PID).StartTime.ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ss.fffffff', [cultureinfo]::InvariantCulture)
+        $raw = '{"version":1,"launcher":"test-launcher","pid":' + $PID + ',"processStart":"' + $stamp + '","runDir":"C:\\copy","key":"' +
+            $key.Replace('\', '\\') + '","values":{"SaveDir":{"existed":true,"value":"C:\\gog\\SAVE"}},"createdKeys":[]}'
+        New-Item -ItemType Directory -Path (Split-Path $journal) -Force | Out-Null
+        [System.IO.File]::WriteAllText($journal, $raw, [System.Text.UTF8Encoding]::new($false))
+        $state = @{ Ran = $false }
+        { Invoke-WithGameRegistry -CopyDir $copy -Key $key -ScriptBlock { $state.Ran = $true } } | Should -Throw '*another launcher*'
+        $state.Ran | Should -BeFalse
+        (Get-Item "HKCU:\$key\SaveDir").GetValue('') | Should -Be 'C:\copy\SAVE'
+        $journal | Should -Exist
+    }
+
+    It 'a journal with <Name> pid is moved aside with a warning and does not block a start' -ForEach @(
+        @{ Name = 'a missing'; PidJson = '' }
+        @{ Name = 'a null'; PidJson = '"pid":null,' }
+        @{ Name = 'a zero'; PidJson = '"pid":0,' }
+        @{ Name = 'a negative'; PidJson = '"pid":-5,' }
+    ) {
+        $raw = '{"version":1,"launcher":"test-launcher",' + $PidJson + '"processStart":"' + [datetime]::UtcNow.ToString('o') +
+            '","runDir":"C:\\copy","key":"' + $key.Replace('\', '\\') +
+            '","values":{"SaveDir":{"existed":true,"value":"C:\\gog\\SAVE"}},"createdKeys":[]}'
+        New-Item -ItemType Directory -Path (Split-Path $journal) -Force | Out-Null
+        [System.IO.File]::WriteAllText($journal, $raw, [System.Text.UTF8Encoding]::new($false))
+        Invoke-WithGameRegistry -CopyDir $copy -Key $key -ScriptBlock { 1 } -WarningVariable warned -WarningAction SilentlyContinue |
+            Should -Be 1
+        "$journal.bad" | Should -Exist
+        "$warned" | Should -BeLike '*unreadable*no valid pid*'
+        $journal | Should -Not -Exist
     }
 
     It 'a pid that is alive but started at another time counts as dead' {
