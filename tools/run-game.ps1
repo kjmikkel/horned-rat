@@ -40,7 +40,13 @@ if (-not (Test-Path -LiteralPath $SourceDll)) {
     throw "Proxy DLL not found: '$SourceDll'. Build it first."
 }
 $SourceDll = (Resolve-Path -LiteralPath $SourceDll).ProviderPath
-$CopyDir = [System.IO.Path]::GetFullPath($CopyDir)
+$CopyDir = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($CopyDir)
+
+$wingArgs = @{ GogDir = $warfb }
+if ($OriginalWingHash) { $wingArgs['OriginalWingHash'] = $OriginalWingHash }
+if (-not (Test-OriginalWing @wingArgs)) {
+    throw "GOG's wing32.dll is not the original WinG; restore it with tools/install.ps1 -Uninstall first (nothing was copied)."
+}
 
 $copied = @(Sync-GameCopy -GogDir $warfb -CopyDir $CopyDir)
 Write-Output "Game copy: $($copied.Count) file(s) copied into '$CopyDir'."
@@ -58,12 +64,21 @@ try {
         $start = @{
             FilePath         = Join-Path $CopyDir 'WHSHR.EXE'
             WorkingDirectory = $CopyDir
-            Wait             = $true
             PassThru         = $true
         }
         if ($GameArgs.Count -gt 0) { $start['ArgumentList'] = $GameArgs }
         $process = Start-Process @start
-        Write-Output "Game exited with code $($process.ExitCode)."
+        try {
+            # Not -Wait: WHSHR.EXE never sees Ctrl+C, so wait in a way Ctrl+C can interrupt.
+            while (-not $process.WaitForExit(250)) { }
+            Write-Output "Game exited with code $($process.ExitCode)."
+        } finally {
+            if (-not $process.HasExited) {
+                Write-Output 'run-game: stopping the game'
+                Stop-Process -Id $process.Id -Force
+                $process.WaitForExit()
+            }
+        }
     }
 } finally {
     $fonts = Remove-GameFonts -CopyDir $CopyDir

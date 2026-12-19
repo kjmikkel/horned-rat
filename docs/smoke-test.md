@@ -18,7 +18,9 @@ result of each item in the PR or release notes. Never commit game logs or screen
 - [ ] Save the game, quit to the menu, load the save.
 - [ ] Quit the game normally; no error dialog.
 - [ ] `horned-rat.log` exists in `build/game/` and has no `exception` lines.
-- [ ] Player installer: `./tools/install.ps1 -GameDir '<GOG game folder>'` and `-Uninstall` work on a scratch copy of the game; the game still starts.
+- [ ] Player installer: copy GOG's `WARFB` folder elsewhere (no `wing32_orig.dll` in it), run
+      `./tools/install.ps1 -GameDir <that copy>`, then `-Uninstall`; check the DLLs are swapped and
+      then restored. Do not launch the scratch exe: it would read GOG's folders via the registry.
 
 ### A2 presenter (from A2.1)
 - [ ] The game appears in a "Shadow of the Horned Rat" window; the original game window is not visible.

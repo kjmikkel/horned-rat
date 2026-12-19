@@ -165,11 +165,35 @@ Describe 'Invoke-WithGameRegistry' {
         "HKCU:\$key\LocalDir" | Should -Not -Exist
     }
 
+    It 'warns when a saved value already points into the copy' {
+        New-Item -Path "HKCU:\$key\SaveDir" -Force | Out-Null
+        Set-Item -LiteralPath "HKCU:\$key\SaveDir" -Value (Join-Path $copy 'SAVE')
+        Invoke-WithGameRegistry -CopyDir $copy -Key $key -ScriptBlock { 1 } -WarningVariable warned -WarningAction SilentlyContinue | Out-Null
+        "$warned" | Should -BeLike '*earlier run did not restore*'
+    }
+
+    It 'does not warn when the saved values point at the GOG install' {
+        New-Item -Path "HKCU:\$key\SaveDir" -Force | Out-Null
+        Set-Item -LiteralPath "HKCU:\$key\SaveDir" -Value 'C:\gog\SAVE'
+        Invoke-WithGameRegistry -CopyDir $copy -Key $key -ScriptBlock { 1 } -WarningVariable warned -WarningAction SilentlyContinue | Out-Null
+        $warned | Should -BeNullOrEmpty
+    }
+
     It 'keys the run created are removed, older ones stay' {
         New-Item -Path "HKCU:\$base" -Force | Out-Null
         Invoke-WithGameRegistry -CopyDir $copy -Key $key -ScriptBlock { 1 } | Out-Null
         "HKCU:\$base" | Should -Exist
         "HKCU:\$key" | Should -Not -Exist
+    }
+}
+
+Describe 'Test-OriginalWing' {
+    It 'is true for the original and false for anything else' {
+        $dir = Join-Path $TestDrive ([guid]::NewGuid())
+        New-TestFile (Join-Path $dir 'wing32.dll') 'wing'
+        $hash = Get-Hash (Join-Path $dir 'wing32.dll')
+        Test-OriginalWing -GogDir $dir -OriginalWingHash $hash | Should -BeTrue
+        Test-OriginalWing -GogDir $dir -OriginalWingHash ('0' * 64) | Should -BeFalse
     }
 }
 

@@ -41,4 +41,17 @@ Describe 'run-game.ps1' {
         { & $RunGame -GogDir $TestDrive -SourceDll $proxy -CopyDir $copy -NoStart -OriginalWingHash $fakeHash } | Should -Throw -ExpectedMessage '*WHSHR.EXE not found*'
         Test-Path $copy | Should -BeFalse
     }
+
+    It 'refuses a patched GOG install before copying anything' {
+        { & $RunGame -GogDir $fakeGameRoot -SourceDll $proxy -CopyDir $copy -NoStart -OriginalWingHash ('0' * 64) } | Should -Throw -ExpectedMessage '*not the original WinG*'
+        Test-Path $copy | Should -BeFalse
+    }
+
+    It 'resolves a relative CopyDir against the session location' {
+        Push-Location $root
+        try {
+            & $RunGame -GogDir $fakeGameRoot -SourceDll $proxy -CopyDir 'rel-copy' -NoStart -OriginalWingHash $fakeHash | Out-Null
+        } finally { Pop-Location }
+        Test-Path (Join-Path $root 'rel-copy\WHSHR.EXE') | Should -BeTrue
+    }
 }

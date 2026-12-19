@@ -45,6 +45,22 @@ function Sync-GameCopy {
     $copied.ToArray()
 }
 
+function Test-OriginalWing {
+    <#
+    .SYNOPSIS
+    True when the game folder's wing32.dll is the original WinG.
+    #>
+    [CmdletBinding()]
+    [OutputType([bool])]
+    param(
+        [Parameter(Mandatory)] [string] $GogDir,
+        [string] $OriginalWingHash = $script:OriginalWingHash
+    )
+
+    $hash = (Get-FileHash -LiteralPath (Join-Path $GogDir 'wing32.dll') -Algorithm SHA256).Hash.ToLowerInvariant()
+    $hash -eq $OriginalWingHash.ToLowerInvariant()
+}
+
 function Install-PatchIntoCopy {
     <#
     .SYNOPSIS
@@ -59,9 +75,8 @@ function Install-PatchIntoCopy {
     )
 
     $gogWing = Join-Path $GogDir 'wing32.dll'
-    $hash = (Get-FileHash -LiteralPath $gogWing -Algorithm SHA256).Hash.ToLowerInvariant()
-    if ($hash -ne $OriginalWingHash.ToLowerInvariant()) {
-        throw "GOG's wing32.dll is not the original WinG (sha256 $hash); restore it with tools/install.ps1 -Uninstall first."
+    if (-not (Test-OriginalWing -GogDir $GogDir -OriginalWingHash $OriginalWingHash)) {
+        throw "GOG's wing32.dll is not the original WinG; restore it with tools/install.ps1 -Uninstall first."
     }
 
     New-Item -ItemType Directory -Path $CopyDir -Force | Out-Null
@@ -102,6 +117,9 @@ function Invoke-WithGameRegistry {
         $path = "HKCU:\$Key\$name"
         if (Test-Path -LiteralPath $path) {
             $saved[$name] = [pscustomobject]@{ Existed = $true; Value = (Get-Item -LiteralPath $path).GetValue('') }
+            if ($saved[$name].Value -and ([string] $saved[$name].Value).StartsWith($CopyDir, [System.StringComparison]::OrdinalIgnoreCase)) {
+                Write-Warning "$path already points into the copy ('$($saved[$name].Value)'): an earlier run did not restore the registry. It should normally point at the GOG install."
+            }
         } else {
             $saved[$name] = [pscustomobject]@{ Existed = $false; Value = $null }
         }
@@ -168,4 +186,4 @@ public static extern bool RemoveFontResourceW(string lpFileName);
     $removed
 }
 
-Export-ModuleMember -Function Sync-GameCopy, Install-PatchIntoCopy, Invoke-WithGameRegistry, Remove-GameFonts
+Export-ModuleMember -Function Sync-GameCopy, Test-OriginalWing, Install-PatchIntoCopy, Invoke-WithGameRegistry, Remove-GameFonts
