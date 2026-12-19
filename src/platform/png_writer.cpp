@@ -1,7 +1,7 @@
 #include "platform/png_writer.h"
 
-#include <windows.h>
 #include <wincodec.h>
+#include <windows.h>
 
 #include <cstdio>
 #include <vector>
@@ -11,33 +11,34 @@ namespace {
 
 // Balances CoInitializeEx; RPC_E_CHANGED_MODE means COM is already up in another mode: carry on.
 class ComScope {
-public:
+  public:
     ComScope() : hr_(CoInitializeEx(nullptr, COINIT_MULTITHREADED)) {}
     ~ComScope() {
-        if (SUCCEEDED(hr_)) CoUninitialize();
+        if (SUCCEEDED(hr_))
+            CoUninitialize();
     }
     ComScope(const ComScope&) = delete;
     ComScope& operator=(const ComScope&) = delete;
     HRESULT result() const { return hr_; }
 
-private:
+  private:
     HRESULT hr_;
 };
 
-template <typename T>
-class ComPtr {
-public:
+template <typename T> class ComPtr {
+  public:
     ComPtr() = default;
     ComPtr(const ComPtr&) = delete;
     ComPtr& operator=(const ComPtr&) = delete;
     ~ComPtr() {
-        if (ptr_) ptr_->Release();
+        if (ptr_)
+            ptr_->Release();
     }
     T** put() { return &ptr_; }
     T* get() const { return ptr_; }
     T* operator->() const { return ptr_; }
 
-private:
+  private:
     T* ptr_ = nullptr;
 };
 
@@ -65,34 +66,44 @@ bool write_png(const std::filesystem::path& path, const std::uint32_t* bgra, cor
     ComPtr<IWICImagingFactory> factory;
     HRESULT result = CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER,
                                       IID_PPV_ARGS(factory.put()));
-    if (FAILED(result)) return fail(error, "create WIC factory", result);
+    if (FAILED(result))
+        return fail(error, "create WIC factory", result);
 
     ComPtr<IWICStream> stream;
     result = factory->CreateStream(stream.put());
-    if (FAILED(result)) return fail(error, "create WIC stream", result);
+    if (FAILED(result))
+        return fail(error, "create WIC stream", result);
     result = stream->InitializeFromFilename(path.c_str(), GENERIC_WRITE);
-    if (FAILED(result)) return fail(error, "open output file", result);
+    if (FAILED(result))
+        return fail(error, "open output file", result);
 
     ComPtr<IWICBitmapEncoder> encoder;
     result = factory->CreateEncoder(GUID_ContainerFormatPng, nullptr, encoder.put());
-    if (FAILED(result)) return fail(error, "create PNG encoder", result);
+    if (FAILED(result))
+        return fail(error, "create PNG encoder", result);
     result = encoder->Initialize(stream.get(), WICBitmapEncoderNoCache);
-    if (FAILED(result)) return fail(error, "initialize PNG encoder", result);
+    if (FAILED(result))
+        return fail(error, "initialize PNG encoder", result);
 
     ComPtr<IWICBitmapFrameEncode> frame;
     result = encoder->CreateNewFrame(frame.put(), nullptr);
-    if (FAILED(result)) return fail(error, "create PNG frame", result);
+    if (FAILED(result))
+        return fail(error, "create PNG frame", result);
     result = frame->Initialize(nullptr);
-    if (FAILED(result)) return fail(error, "initialize PNG frame", result);
+    if (FAILED(result))
+        return fail(error, "initialize PNG frame", result);
 
     const auto width = static_cast<UINT>(size.width);
     const auto height = static_cast<UINT>(size.height);
     result = frame->SetSize(width, height);
-    if (FAILED(result)) return fail(error, "set PNG size", result);
+    if (FAILED(result))
+        return fail(error, "set PNG size", result);
     WICPixelFormatGUID format = GUID_WICPixelFormat24bppBGR;
     result = frame->SetPixelFormat(&format);
-    if (FAILED(result)) return fail(error, "set PNG pixel format", result);
-    if (format != GUID_WICPixelFormat24bppBGR) return fail(error, "PNG 24bpp format", E_FAIL);
+    if (FAILED(result))
+        return fail(error, "set PNG pixel format", result);
+    if (format != GUID_WICPixelFormat24bppBGR)
+        return fail(error, "PNG 24bpp format", E_FAIL);
 
     // 0x??RRGGBB little-endian is already B,G,R,?: drop the fourth byte of each pixel.
     const std::size_t stride = static_cast<std::size_t>(width) * 3;
@@ -105,12 +116,15 @@ bool write_png(const std::filesystem::path& path, const std::uint32_t* bgra, cor
     }
     result = frame->WritePixels(height, static_cast<UINT>(stride), static_cast<UINT>(rgb.size()),
                                 rgb.data());
-    if (FAILED(result)) return fail(error, "write PNG pixels", result);
+    if (FAILED(result))
+        return fail(error, "write PNG pixels", result);
 
     result = frame->Commit();
-    if (FAILED(result)) return fail(error, "commit PNG frame", result);
+    if (FAILED(result))
+        return fail(error, "commit PNG frame", result);
     result = encoder->Commit();
-    if (FAILED(result)) return fail(error, "commit PNG encoder", result);
+    if (FAILED(result))
+        return fail(error, "commit PNG encoder", result);
     return true;
 }
 

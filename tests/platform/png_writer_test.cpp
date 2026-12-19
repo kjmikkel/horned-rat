@@ -4,8 +4,8 @@
 
 #include <catch2/catch_test_macros.hpp>
 
-#include <windows.h>
 #include <wincodec.h>
+#include <windows.h>
 
 #include <cstdint>
 #include <filesystem>
@@ -21,14 +21,14 @@ struct Decoded {
     std::vector<std::uint32_t> pixels; // 0xAARRGGBB
 };
 
-template <typename T>
-struct ComPtr {
+template <typename T> struct ComPtr {
     T* p = nullptr;
     ComPtr() = default;
     ComPtr(const ComPtr&) = delete;
     ComPtr& operator=(const ComPtr&) = delete;
     ~ComPtr() {
-        if (p) p->Release();
+        if (p)
+            p->Release();
     }
     T** put() { return &p; }
     T* operator->() const { return p; }
@@ -43,9 +43,8 @@ Decoded read_png_bgra(const std::filesystem::path& path) {
         REQUIRE(SUCCEEDED(CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER,
                                            IID_PPV_ARGS(factory.put()))));
         ComPtr<IWICBitmapDecoder> decoder;
-        REQUIRE(SUCCEEDED(factory->CreateDecoderFromFilename(path.c_str(), nullptr, GENERIC_READ,
-                                                             WICDecodeMetadataCacheOnDemand,
-                                                             decoder.put())));
+        REQUIRE(SUCCEEDED(factory->CreateDecoderFromFilename(
+            path.c_str(), nullptr, GENERIC_READ, WICDecodeMetadataCacheOnDemand, decoder.put())));
         ComPtr<IWICBitmapFrameDecode> frame;
         REQUIRE(SUCCEEDED(decoder->GetFrame(0, frame.put())));
         ComPtr<IWICFormatConverter> converter;
@@ -61,7 +60,8 @@ Decoded read_png_bgra(const std::filesystem::path& path) {
                                                 static_cast<UINT>(out.pixels.size() * 4),
                                                 reinterpret_cast<BYTE*>(out.pixels.data()))));
     }
-    if (SUCCEEDED(init)) CoUninitialize();
+    if (SUCCEEDED(init))
+        CoUninitialize();
     return out;
 }
 
@@ -76,7 +76,8 @@ TEST_CASE("a written png reads back with the same pixels", "[png]") {
     const auto back = read_png_bgra(path);
     CHECK(back.size == hr::core::Size{3, 2});
     REQUIRE(back.pixels.size() == 6);
-    for (int i = 0; i < 6; ++i) CHECK((back.pixels[i] & 0x00FFFFFF) == px[i]);
+    for (int i = 0; i < 6; ++i)
+        CHECK((back.pixels[i] & 0x00FFFFFF) == px[i]);
 }
 
 TEST_CASE("pixels with alpha 0 are written opaque", "[png]") {

@@ -18,9 +18,9 @@
 #include "platform/dpi_context.h"
 #include "platform/hidden_window.h"
 #include "platform/log.h"
-#include "platform/png_writer.h"
 #include "platform/message_spy.h"
 #include "platform/message_wait.h"
+#include "platform/png_writer.h"
 #include "platform/presenter_d3d11.h"
 #include "platform/presenter_window.h"
 #include "platform/window_capture.h"
@@ -342,8 +342,8 @@ void take_shot(platform::D3DPresenter& d3d, const platform::WindowCapture& captu
     try {
         SYSTEMTIME now;
         GetLocalTime(&now);
-        const core::ShotTime time{now.wYear,   now.wMonth,  now.wDay,
-                                  now.wHour,   now.wMinute, now.wSecond};
+        const core::ShotTime time{now.wYear, now.wMonth,  now.wDay,
+                                  now.wHour, now.wMinute, now.wSecond};
         core::ShotInfo info;
         info.window_file = core::shot_name(time, ++count, "window");
         info.game_file = core::shot_name(time, count, "game");
@@ -608,7 +608,8 @@ void presenter_body() {
             const int render_factor =
                 config.render_scale == 1
                     ? 1
-                    : core::render_factor(config.render_scale, {content.width, content.height}, dest);
+                    : core::render_factor(config.render_scale, {content.width, content.height},
+                                          dest);
             rl_shadow::set_factor(render_factor);
             const HCURSOR game_cursor = g_cursor;
             const CursorSprite* sprite = nullptr;

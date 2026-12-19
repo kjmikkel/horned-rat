@@ -9,9 +9,7 @@ using namespace hr::core;
 
 namespace {
 // lparam values with bit 31 set do not fit a 32-bit intptr_t as plain literals.
-constexpr std::intptr_t lp(std::uint32_t v) {
-    return static_cast<std::intptr_t>(v);
-}
+constexpr std::intptr_t lp(std::uint32_t v) { return static_cast<std::intptr_t>(v); }
 } // namespace
 
 TEST_CASE("the first key-down takes a shot", "[screenshot]") {
@@ -37,7 +35,11 @@ TEST_CASE("shot names sort by time and never collide", "[screenshot]") {
     CHECK(shot_name({2026, 1, 2, 3, 4, 5}, 1, "game") == "hr-20260102-030405-001-game.png");
 }
 TEST_CASE("a line with a camera names files, sizes and camera", "[screenshot]") {
-    ShotInfo i{"a-window.png", "a-game.png", {1280, 960}, {640, 480}, 2,
+    ShotInfo i{"a-window.png",
+               "a-game.png",
+               {1280, 960},
+               {640, 480},
+               2,
                CameraState{50.0f, 5.0f, 106.08f, 2.0f, 90.5f}};
     CHECK(shot_line(i) == "shot: a-window.png, a-game.png; client 1280x960, game 640x480, "
                           "render x2; camera Z 50.00 (min 5.00, max 106.08), height 2.00..90.50");
