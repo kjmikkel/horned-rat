@@ -5,8 +5,9 @@ result of each item in the PR or release notes. Never commit game logs or screen
 
 ## Setup
 1. `. ./tools/vsenv.ps1; cmake --preset x86-release; cmake --build --preset x86-release`
-2. `./tools/install.ps1 -GameDir '<GOG game folder>' -SourceDll build/x86-release/bin/wing32.dll`
-3. Launch the game from GOG Galaxy.
+2. `./tools/run-game.ps1 -GogDir '<GOG game folder>'` mirrors the game into `build/game/`, installs
+   the build there and starts it. The GOG install is never touched; the copy's `horned-rat.ini`
+   and `horned-rat.log` are in `build/game/`.
 
 ## Checklist
 - [ ] Intro/video plays (or can be skipped) without a crash.
@@ -16,8 +17,8 @@ result of each item in the PR or release notes. Never commit game logs or screen
 - [ ] A palette effect (fade to/from black between screens) looks correct.
 - [ ] Save the game, quit to the menu, load the save.
 - [ ] Quit the game normally; no error dialog.
-- [ ] `horned-rat.log` exists in `WARFB\` and has no `exception` lines.
-- [ ] Uninstall: `./tools/install.ps1 -GameDir '<GOG game folder>' -Uninstall`; the game still starts.
+- [ ] `horned-rat.log` exists in `build/game/` and has no `exception` lines.
+- [ ] Player installer: `./tools/install.ps1 -GameDir '<GOG game folder>'` and `-Uninstall` work on a scratch copy of the game; the game still starts.
 
 ### A2 presenter (from A2.1)
 - [ ] The game appears in a "Shadow of the Horned Rat" window; the original game window is not visible.

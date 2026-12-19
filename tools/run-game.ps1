@@ -1,0 +1,71 @@
+<#
+.SYNOPSIS
+Runs the patch from its own copy of the game (build/game/), so the GOG install stays pristine.
+
+.EXAMPLE
+./tools/run-game.ps1 -GogDir 'D:\Program Files (x86)\GOG Galaxy\Games\Warhammer - Shadow of the Horned Rat'
+#>
+[CmdletBinding()]
+param(
+    # The GOG game folder, or its WARFB subfolder.
+    [Parameter(Mandatory)] [string] $GogDir,
+
+    [string] $SourceDll = (Join-Path $PSScriptRoot '..\build\x86-release\bin\wing32.dll'),
+
+    # Command-line arguments for WHSHR.EXE.
+    [string[]] $GameArgs = @(),
+
+    [string] $CopyDir = (Join-Path $PSScriptRoot '..\build\game'),
+
+    # Stop after mirroring the game and installing the patch.
+    [switch] $NoStart,
+
+    # SHA-256 of the original WinG wing32.dll. Overridable for tests only.
+    [string] $OriginalWingHash
+)
+
+Set-StrictMode -Version Latest
+$ErrorActionPreference = 'Stop'
+
+Import-Module (Join-Path $PSScriptRoot 'GameCopy.psm1') -Force
+
+if (Test-Path -LiteralPath (Join-Path $GogDir 'WHSHR.EXE')) {
+    $warfb = $GogDir
+} elseif (Test-Path -LiteralPath (Join-Path $GogDir 'WARFB\WHSHR.EXE')) {
+    $warfb = Join-Path $GogDir 'WARFB'
+} else {
+    throw "WHSHR.EXE not found in '$GogDir' or its WARFB subfolder."
+}
+if (-not (Test-Path -LiteralPath $SourceDll)) {
+    throw "Proxy DLL not found: '$SourceDll'. Build it first."
+}
+$SourceDll = (Resolve-Path -LiteralPath $SourceDll).ProviderPath
+$CopyDir = [System.IO.Path]::GetFullPath($CopyDir)
+
+$copied = @(Sync-GameCopy -GogDir $warfb -CopyDir $CopyDir)
+Write-Output "Game copy: $($copied.Count) file(s) copied into '$CopyDir'."
+
+$install = @{ GogDir = $warfb; CopyDir = $CopyDir; SourceDll = $SourceDll }
+if ($OriginalWingHash) { $install['OriginalWingHash'] = $OriginalWingHash }
+Install-PatchIntoCopy @install
+$dllHash = (Get-FileHash -LiteralPath $SourceDll -Algorithm SHA256).Hash.ToLowerInvariant().Substring(0, 12)
+Write-Output "Patch installed (wing32.dll sha256 $dllHash)."
+
+if ($NoStart) { return }
+
+try {
+    Invoke-WithGameRegistry -CopyDir $CopyDir -ScriptBlock {
+        $start = @{
+            FilePath         = Join-Path $CopyDir 'WHSHR.EXE'
+            WorkingDirectory = $CopyDir
+            Wait             = $true
+            PassThru         = $true
+        }
+        if ($GameArgs.Count -gt 0) { $start['ArgumentList'] = $GameArgs }
+        $process = Start-Process @start
+        Write-Output "Game exited with code $($process.ExitCode)."
+    }
+} finally {
+    $fonts = Remove-GameFonts -CopyDir $CopyDir
+    Write-Output "Released $fonts font registration(s)."
+}
