@@ -1,0 +1,13 @@
+{
+  "version": 1,
+  "launcher": "run-game.ps1",
+  "pid": 1234,
+  "processStart": "2026-12-19T15:00:00.0000000Z",
+  "runDir": "C:\\copy",
+  "key": "Software\\Mindscape\\WarHammerFB",
+  "values": {
+    "InstallDir": { "existed": true, "value": "C:\\gog" },
+    "LocalDir": { "existed": false, "value": null }
+  },
+  "createdKeys": ["Software\\Mindscape", "Software\\Mindscape\\WarHammerFB"]
+}

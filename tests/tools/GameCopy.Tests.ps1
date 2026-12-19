@@ -12,6 +12,36 @@ BeforeAll {
     function Get-Hash([string] $Path) {
         (Get-FileHash -LiteralPath $Path -Algorithm SHA256).Hash.ToLowerInvariant()
     }
+
+    # Writes a registry journal (format v1) by hand, as a launcher that was killed would have left it.
+    # -Values maps a subkey name to @{ existed = <bool>; value = <string or $null> }.
+    function New-TestJournal {
+        param(
+            [Parameter(Mandatory)] [string] $Path,
+            [Parameter(Mandatory)] [string] $Key,
+            [Parameter(Mandatory)] [Alias('Pid')] [int] $ProcessId,
+            [Parameter(Mandatory)] [datetime] $Start,
+            [Parameter(Mandatory)] [hashtable] $Values,
+            [string[]] $CreatedKeys = @()
+        )
+        $journal = [ordered]@{
+            version      = 1
+            launcher     = 'test-launcher'
+            pid          = $ProcessId
+            processStart = $Start.ToUniversalTime().ToString('o')
+            runDir       = 'C:\copy'
+            key          = $Key
+            values       = $Values
+            createdKeys  = @($CreatedKeys)
+        }
+        New-Item -ItemType Directory -Path (Split-Path $Path) -Force | Out-Null
+        [System.IO.File]::WriteAllText($Path, ($journal | ConvertTo-Json -Depth 5), [System.Text.UTF8Encoding]::new($false))
+    }
+
+    function Set-TestRegistryValue([string] $Path, [string] $Value) {
+        New-Item -Path $Path -Force | Out-Null
+        Set-Item -LiteralPath $Path -Value $Value
+    }
 }
 
 AfterAll {
@@ -126,10 +156,17 @@ Describe 'Invoke-WithGameRegistry' {
         $base = "Software\HornedRatTest\$([guid]::NewGuid())"
         $key = "$base\WarHammFB"
         $copy = Join-Path $TestDrive ([guid]::NewGuid())
+        # Never the real journal under %LOCALAPPDATA%.
+        $journal = Join-Path $TestDrive 'journal.json'
+        $PSDefaultParameterValues['Invoke-WithGameRegistry:JournalPath'] = $journal
+        $PSDefaultParameterValues['Restore-RegistryFromJournal:JournalPath'] = $journal
     }
 
     AfterEach {
+        $PSDefaultParameterValues.Remove('Invoke-WithGameRegistry:JournalPath')
+        $PSDefaultParameterValues.Remove('Restore-RegistryFromJournal:JournalPath')
         Remove-Item -LiteralPath 'HKCU:\Software\HornedRatTest' -Recurse -Force -ErrorAction SilentlyContinue
+        Remove-Item -Path "$TestDrive\journal.json*" -Force -ErrorAction SilentlyContinue
     }
 
     AfterAll {
@@ -206,6 +243,199 @@ Describe 'Invoke-WithGameRegistry' {
         Invoke-WithGameRegistry -CopyDir $copy -Key $key -ScriptBlock { 1 } | Out-Null
         "HKCU:\$base" | Should -Exist
         "HKCU:\$key" | Should -Not -Exist
+    }
+
+    It 'writes the journal before redirecting and deletes it after a clean run' {
+        Set-TestRegistryValue "HKCU:\$key\SaveDir" 'C:\gog\SAVE'
+        $seen = Invoke-WithGameRegistry -CopyDir $copy -Key $key -ScriptBlock {
+            [pscustomobject]@{
+                Redirected = (Get-Item "HKCU:\$key\SaveDir").GetValue('')
+                Exists     = Test-Path -LiteralPath $journal
+                Raw        = [System.IO.File]::ReadAllBytes($journal)
+                Json       = (Get-Content -Raw -LiteralPath $journal | ConvertFrom-Json)
+            }
+        }
+        $seen.Redirected | Should -Be (Join-Path $copy 'SAVE')
+        $seen.Exists | Should -BeTrue
+        # UTF-8 without a BOM.
+        $seen.Raw[0] | Should -Be ([byte][char] '{')
+        $seen.Json.version | Should -Be 1
+        $seen.Json.pid | Should -Be $PID
+        $seen.Json.launcher | Should -Be 'run-game.ps1'
+        $seen.Json.runDir | Should -Be $copy
+        $seen.Json.key | Should -Be $key
+        ([datetime] $seen.Json.processStart).ToUniversalTime() |
+            Should -Be (Get-Process -Id $PID).StartTime.ToUniversalTime()
+        $seen.Json.values.SaveDir.existed | Should -BeTrue
+        $seen.Json.values.SaveDir.value | Should -Be 'C:\gog\SAVE'
+        $seen.Json.values.LocalDir.existed | Should -BeFalse
+        $seen.Json.values.LocalDir.value | Should -BeNullOrEmpty
+        @($seen.Json.values.PSObject.Properties.Name) | Should -Be @('InstallDir', 'LocalDir', 'RemoteDir', 'SaveDir', 'UpdateDir')
+        # The test made the key before the run, so the run created none of the keys on its path.
+        @($seen.Json.createdKeys) | Should -Not -Contain $key
+        @($seen.Json.createdKeys) | Should -Not -Contain $base
+        $journal | Should -Not -Exist
+    }
+
+    It 'journals the keys the run creates, shallowest first, and not the older ones' {
+        $seen = Invoke-WithGameRegistry -CopyDir $copy -Key $key -ScriptBlock {
+            Get-Content -Raw -LiteralPath $journal | ConvertFrom-Json
+        }
+        $created = @($seen.createdKeys)
+        $created | Should -Not -Contain 'Software'
+        $created[-2..-1] | Should -Be @($base, $key)
+    }
+
+    It 'deletes the journal when the run throws, after restoring' {
+        Set-TestRegistryValue "HKCU:\$key\SaveDir" 'C:\gog\SAVE'
+        { Invoke-WithGameRegistry -CopyDir $copy -Key $key -ScriptBlock { throw 'boom' } } | Should -Throw '*boom*'
+        (Get-Item "HKCU:\$key\SaveDir").GetValue('') | Should -Be 'C:\gog\SAVE'
+        $journal | Should -Not -Exist
+    }
+
+    It 'restores the registry from a dead launcher''s journal, warns, and deletes it' {
+        Set-TestRegistryValue "HKCU:\$key\SaveDir" 'C:\copy\SAVE'
+        Set-TestRegistryValue "HKCU:\$key\LocalDir" 'C:\copy\FILE'
+        New-TestJournal -Path $journal -Key $key -Pid ([int]::MaxValue) -Start ([datetime]::UtcNow) -Values @{
+            SaveDir  = @{ existed = $true; value = 'C:\gog\SAVE' }
+            LocalDir = @{ existed = $false; value = $null }
+        }
+        $state = @{ Ran = $false }
+        Invoke-WithGameRegistry -CopyDir $copy -Key $key -ScriptBlock {
+            $state.Ran = $true
+            # The heal happens before the run's own redirect is saved.
+            (Get-Item "HKCU:\$key\SaveDir").GetValue('') | Should -Be (Join-Path $copy 'SAVE')
+        } -WarningVariable warned -WarningAction SilentlyContinue | Out-Null
+        $state.Ran | Should -BeTrue
+        (Get-Item "HKCU:\$key\SaveDir").GetValue('') | Should -Be 'C:\gog\SAVE'
+        "HKCU:\$key\LocalDir" | Should -Not -Exist
+        @($warned) | Should -HaveCount 1
+        "$warned" | Should -BeLike '*restored the registry from an earlier run (test-launcher, pid 2147483647) that was killed*'
+        $journal | Should -Not -Exist
+    }
+
+    It 'refuses to start when the journal''s launcher is alive' {
+        Set-TestRegistryValue "HKCU:\$key\SaveDir" 'C:\copy\SAVE'
+        New-TestJournal -Path $journal -Key $key -Pid $PID -Start (Get-Process -Id $PID).StartTime -Values @{
+            SaveDir = @{ existed = $true; value = 'C:\gog\SAVE' }
+        }
+        $before = Get-Text $journal
+        $state = @{ Ran = $false }
+        { Invoke-WithGameRegistry -CopyDir $copy -Key $key -ScriptBlock { $state.Ran = $true } } |
+            Should -Throw "*another launcher (test-launcher, pid $PID) is running on this game; nothing was changed*"
+        $state.Ran | Should -BeFalse
+        (Get-Item "HKCU:\$key\SaveDir").GetValue('') | Should -Be 'C:\copy\SAVE'
+        "HKCU:\$key\LocalDir" | Should -Not -Exist
+        Get-Text $journal | Should -Be $before
+    }
+
+    It 'a start time within two seconds still counts as the same process' {
+        Set-TestRegistryValue "HKCU:\$key\SaveDir" 'C:\copy\SAVE'
+        New-TestJournal -Path $journal -Key $key -Pid $PID -Start (Get-Process -Id $PID).StartTime.AddSeconds(1.5) -Values @{
+            SaveDir = @{ existed = $true; value = 'C:\gog\SAVE' }
+        }
+        { Invoke-WithGameRegistry -CopyDir $copy -Key $key -ScriptBlock { 1 } } | Should -Throw '*another launcher*'
+    }
+
+    It 'a pid that is alive but started at another time counts as dead' {
+        Set-TestRegistryValue "HKCU:\$key\SaveDir" 'C:\copy\SAVE'
+        New-TestJournal -Path $journal -Key $key -Pid $PID -Start (Get-Process -Id $PID).StartTime.AddDays(-1) -Values @{
+            SaveDir = @{ existed = $true; value = 'C:\gog\SAVE' }
+        }
+        Invoke-WithGameRegistry -CopyDir $copy -Key $key -ScriptBlock { 1 } -WarningVariable warned -WarningAction SilentlyContinue | Out-Null
+        "$warned" | Should -BeLike '*restored the registry from an earlier run*'
+        (Get-Item "HKCU:\$key\SaveDir").GetValue('') | Should -Be 'C:\gog\SAVE'
+        $journal | Should -Not -Exist
+    }
+
+    It 'moves an unreadable journal aside and carries on' {
+        Set-Content -LiteralPath $journal -Value 'not json' -NoNewline
+        Invoke-WithGameRegistry -CopyDir $copy -Key $key -ScriptBlock { 1 } -WarningVariable warned -WarningAction SilentlyContinue |
+            Should -Be 1
+        "$journal.bad" | Should -Exist
+        Get-Text "$journal.bad" | Should -Be 'not json'
+        "$warned" | Should -BeLike '*unreadable*'
+        $journal | Should -Not -Exist
+    }
+
+    It 'moves aside a journal whose created keys are not on its key''s path, and touches nothing' {
+        Set-TestRegistryValue "HKCU:\$key\SaveDir" 'C:\copy\SAVE'
+        New-TestJournal -Path $journal -Key $key -Pid ([int]::MaxValue) -Start ([datetime]::UtcNow) -CreatedKeys @('Software\Elsewhere') -Values @{
+            SaveDir = @{ existed = $true; value = 'C:\gog\SAVE' }
+        }
+        Restore-RegistryFromJournal -JournalPath $journal -WarningVariable warned -WarningAction SilentlyContinue | Should -BeNullOrEmpty
+        "$journal.bad" | Should -Exist
+        "$warned" | Should -BeLike '*unreadable*'
+        (Get-Item "HKCU:\$key\SaveDir").GetValue('') | Should -Be 'C:\copy\SAVE'
+    }
+
+    It 'moves aside a journal that names a subkey the game does not use' {
+        New-TestJournal -Path $journal -Key $key -Pid ([int]::MaxValue) -Start ([datetime]::UtcNow) -Values @{
+            Elsewhere = @{ existed = $false; value = $null }
+        }
+        Restore-RegistryFromJournal -JournalPath $journal -WarningAction SilentlyContinue | Should -BeNullOrEmpty
+        "$journal.bad" | Should -Exist
+    }
+
+    It 'a journal naming a subkey that is gone restores without error' -ForEach @(
+        @{ Existed = $true; Expect = 'C:\gog\SAVE' }
+        @{ Existed = $false; Expect = $null }
+    ) {
+        New-TestJournal -Path $journal -Key $key -Pid ([int]::MaxValue) -Start ([datetime]::UtcNow) -CreatedKeys @($base, $key) -Values @{
+            SaveDir = @{ existed = $Existed; value = if ($Existed) { 'C:\gog\SAVE' } else { $null } }
+        }
+        $restored = Restore-RegistryFromJournal -JournalPath $journal
+        $restored | Should -Be @('SaveDir')
+        if ($Existed) {
+            (Get-Item "HKCU:\$key\SaveDir").GetValue('') | Should -Be $Expect
+        } else {
+            "HKCU:\$key\SaveDir" | Should -Not -Exist
+        }
+        $journal | Should -Not -Exist
+    }
+
+    It 'restoring removes the keys the dead run created, deepest first, and stops at one that is not empty' {
+        Set-TestRegistryValue "HKCU:\$key\SaveDir" 'C:\copy\SAVE'
+        Set-ItemProperty -LiteralPath "HKCU:\$base" -Name 'other' -Value 'someone else'
+        New-TestJournal -Path $journal -Key $key -Pid ([int]::MaxValue) -Start ([datetime]::UtcNow) -CreatedKeys @('Software\HornedRatTest', $base, $key) -Values @{
+            SaveDir = @{ existed = $false; value = $null }
+        }
+        Restore-RegistryFromJournal -JournalPath $journal | Should -Be @('SaveDir')
+        "HKCU:\$key" | Should -Not -Exist
+        "HKCU:\$base" | Should -Exist
+        'HKCU:\Software\HornedRatTest' | Should -Exist
+    }
+
+    It 'restoring with no journal does nothing' {
+        Restore-RegistryFromJournal -JournalPath $journal | Should -BeNullOrEmpty
+    }
+
+    It 'reads the golden file' {
+        $golden = Get-Content -Raw -LiteralPath (Join-Path $PSScriptRoot 'fixtures\registry-journal-v1.json') | ConvertFrom-Json
+        # The fixture names the real game key; never let a test act on it.
+        $golden.key | Should -Be 'Software\Mindscape\WarHammerFB'
+        $golden.key = $key
+        $golden.createdKeys = @($base, $key)
+        $golden | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath $journal
+        Set-TestRegistryValue "HKCU:\$key\InstallDir" 'C:\copy'
+        Set-TestRegistryValue "HKCU:\$key\LocalDir" 'C:\copy\FILE'
+        Set-TestRegistryValue "HKCU:\$key\SaveDir" 'not in the journal'
+
+        Restore-RegistryFromJournal -JournalPath $journal | Should -Be @('InstallDir', 'LocalDir')
+        (Get-Item "HKCU:\$key\InstallDir").GetValue('') | Should -Be 'C:\gog'
+        "HKCU:\$key\LocalDir" | Should -Not -Exist
+        (Get-Item "HKCU:\$key\SaveDir").GetValue('') | Should -Be 'not in the journal'
+        $journal | Should -Not -Exist
+    }
+}
+
+Describe 'Get-RegistryJournalPath' {
+    It 'is the given path' {
+        Get-RegistryJournalPath -Path 'X:\somewhere\j.json' | Should -Be 'X:\somewhere\j.json'
+    }
+
+    It 'defaults to one fixed per-user file under LOCALAPPDATA' {
+        Get-RegistryJournalPath | Should -Be (Join-Path $env:LOCALAPPDATA 'HornedRat\registry-journal.json')
     }
 }
 

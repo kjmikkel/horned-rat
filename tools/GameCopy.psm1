@@ -84,11 +84,163 @@ function Install-PatchIntoCopy {
     Copy-Item -LiteralPath $SourceDll -Destination (Join-Path $CopyDir 'wing32.dll') -Force
 }
 
+# The five path subkeys the game reads under its registry key; the journal holds exactly these.
+$script:GameRegistryNames = @('InstallDir', 'LocalDir', 'RemoteDir', 'SaveDir', 'UpdateDir')
+
+function Get-RegistryJournalPath {
+    <#
+    .SYNOPSIS
+    The registry journal's path: the given one, else one fixed per-user file, so that run-game.ps1
+    and `hr` (which use different run folders) find the same journal.
+    #>
+    [CmdletBinding()]
+    [OutputType([string])]
+    param([string] $Path)
+
+    if ($Path) { return $Path }
+    Join-Path $env:LOCALAPPDATA 'HornedRat\registry-journal.json'
+}
+
+function Read-RegistryJournal {
+    # Returns the journal (format v1) as an object, or $null when there is no file. A file that
+    # cannot be used is moved to <path>.bad with a warning and also gives $null, so it never
+    # blocks a start.
+    [CmdletBinding()]
+    param([Parameter(Mandatory)] [string] $JournalPath)
+
+    if (-not (Test-Path -LiteralPath $JournalPath -PathType Leaf)) { return $null }
+
+    function Get-JournalField($Object, [string] $Name) {
+        $property = $Object.PSObject.Properties[$Name]
+        if ($property) { $property.Value }
+    }
+
+    try {
+        $json = Get-Content -Raw -LiteralPath $JournalPath | ConvertFrom-Json -ErrorAction Stop
+        if ($json -isnot [pscustomobject]) { throw 'not a JSON object' }
+        if ((Get-JournalField $json 'version') -ne 1) { throw 'unsupported version' }
+
+        $key = ([string] (Get-JournalField $json 'key')).Trim('\')
+        if (-not $key) { throw 'no key' }
+        $processId = [int] (Get-JournalField $json 'pid')
+
+        # ConvertFrom-Json turns an ISO date into a [datetime]; accept a string too.
+        $start = Get-JournalField $json 'processStart'
+        if ($start -is [datetime]) {
+            $start = $start.ToUniversalTime()
+        } else {
+            $start = [datetime]::Parse([string] $start, [cultureinfo]::InvariantCulture,
+                [System.Globalization.DateTimeStyles]::AdjustToUniversal -bor [System.Globalization.DateTimeStyles]::AssumeUniversal)
+        }
+
+        $valuesObject = Get-JournalField $json 'values'
+        if ($valuesObject -isnot [pscustomobject]) { throw 'no values' }
+        $values = [ordered]@{}
+        foreach ($property in $valuesObject.PSObject.Properties) {
+            if ($property.Name -notin $script:GameRegistryNames) { throw "unknown subkey '$($property.Name)'" }
+            $existed = Get-JournalField $property.Value 'existed'
+            if ($existed -isnot [bool]) { throw "no existed flag for '$($property.Name)'" }
+            $value = Get-JournalField $property.Value 'value'
+            $values[$property.Name] = [pscustomobject]@{ Existed = $existed; Value = $(if ($null -ne $value) { [string] $value }) }
+        }
+
+        # Only keys on the path of the game's key may be removed.
+        $keyPrefixes = @()
+        $parts = $key -split '\\'
+        for ($i = 1; $i -le $parts.Count; $i++) { $keyPrefixes += ($parts[0..($i - 1)] -join '\') }
+        $createdKeys = @(Get-JournalField $json 'createdKeys' | ForEach-Object { ([string] $_).Trim('\') })
+        foreach ($created in $createdKeys) {
+            if ($keyPrefixes -inotcontains $created) { throw "created key '$created' is not on the path of '$key'" }
+        }
+
+        [pscustomobject]@{
+            Launcher     = [string] (Get-JournalField $json 'launcher')
+            Pid          = $processId
+            ProcessStart = $start
+            RunDir       = [string] (Get-JournalField $json 'runDir')
+            Key          = $key
+            Values       = $values
+            CreatedKeys  = $createdKeys
+        }
+    } catch {
+        $bad = "$JournalPath.bad"
+        $reason = $_.Exception.Message
+        Move-Item -LiteralPath $JournalPath -Destination $bad -Force
+        Write-Warning "the registry journal '$JournalPath' is unreadable ($reason); moved it to '$bad' and carried on. The game's registry folders are as that run left them."
+        $null
+    }
+}
+
+function Restore-RegistryState {
+    # Puts the saved values back and removes the keys that were created, deepest first, stopping
+    # at the first that is not empty. $Saved maps a subkey name to Existed/Value; $CreatedKeys are
+    # relative to HKCU, shallowest first. A subkey that is already gone is not an error.
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)] [string] $Key,
+        [Parameter(Mandatory)] [System.Collections.IDictionary] $Saved,
+        [string[]] $CreatedKeys = @()
+    )
+
+    foreach ($name in $Saved.Keys) {
+        $path = "HKCU:\$Key\$name"
+        if ($Saved[$name].Existed) {
+            $value = if ($null -eq $Saved[$name].Value) { '' } else { $Saved[$name].Value }
+            if (-not (Test-Path -LiteralPath $path)) { New-Item -Path $path -Force | Out-Null }
+            Set-Item -LiteralPath $path -Value $value
+        } elseif (Test-Path -LiteralPath $path) {
+            Remove-Item -LiteralPath $path -Recurse -Force
+        }
+    }
+    for ($i = $CreatedKeys.Count - 1; $i -ge 0; $i--) {
+        $path = "HKCU:\$($CreatedKeys[$i])"
+        if (-not (Test-Path -LiteralPath $path)) { continue }
+        $item = Get-Item -LiteralPath $path
+        if ($item.SubKeyCount -gt 0 -or $item.ValueCount -gt 0) { break }
+        try { Remove-Item -LiteralPath $path -Force } catch { break }
+    }
+}
+
+function Restore-RegistryFromJournal {
+    <#
+    .SYNOPSIS
+    Restores the registry from a journal left by a launcher that was killed, deletes the journal
+    and returns the subkey names it restored. No journal: returns an empty array. A journal that
+    cannot be parsed is moved to <path>.bad with a warning.
+    #>
+    [CmdletBinding()]
+    [OutputType([string[]])]
+    param([Parameter(Mandatory)] [string] $JournalPath)
+
+    $journal = Read-RegistryJournal -JournalPath $JournalPath
+    if (-not $journal) { return @() }
+
+    Restore-RegistryState -Key $journal.Key -Saved $journal.Values -CreatedKeys $journal.CreatedKeys
+    Remove-Item -LiteralPath $JournalPath -Force
+    @($journal.Values.Keys)
+}
+
+function Test-JournalLauncherAlive {
+    # True when the journal's pid is a running process started at the journal's processStart (within
+    # 2 s), so a reused pid does not count. A process whose start time cannot be read counts as alive.
+    param([Parameter(Mandatory)] $Journal)
+
+    $process = Get-Process -Id $Journal.Pid -ErrorAction SilentlyContinue
+    if (-not $process) { return $false }
+    try {
+        $started = $process.StartTime.ToUniversalTime()
+    } catch {
+        return $true
+    }
+    [math]::Abs(($started - $Journal.ProcessStart).TotalSeconds) -le 2
+}
+
 function Invoke-WithGameRegistry {
     <#
     .SYNOPSIS
     Runs a script block with the game's registry folders pointing at the copy, and restores the
-    registry afterwards, also when the block throws.
+    registry afterwards, also when the block throws. The values it replaces are first written to a
+    journal, so the next start can restore them if this process is killed.
     #>
     [CmdletBinding()]
     param(
@@ -97,8 +249,25 @@ function Invoke-WithGameRegistry {
         # When given, a saved value that is not the GOG folder is warned about, whoever left it.
         [string] $GogDir,
         # Relative to HKCU.
-        [string] $Key = 'Software\Mindscape\WarHammerFB'
+        [string] $Key = 'Software\Mindscape\WarHammerFB',
+        [string] $JournalPath = (Get-RegistryJournalPath),
+        # Named in the journal, for the other launcher's messages.
+        [string] $Launcher = 'run-game.ps1'
     )
+
+    $Key = $Key.Trim('\')
+
+    # A journal from a launcher that is still running means two launchers at once: change nothing.
+    # One from a launcher that is gone is healed first, so the values saved below are the real ones.
+    $earlier = Read-RegistryJournal -JournalPath $JournalPath
+    if ($earlier) {
+        if (Test-JournalLauncherAlive -Journal $earlier) {
+            throw "another launcher ($($earlier.Launcher), pid $($earlier.Pid)) is running on this game; nothing was changed"
+        }
+        if (@(Restore-RegistryFromJournal -JournalPath $JournalPath).Count -gt 0) {
+            Write-Warning "restored the registry from an earlier run ($($earlier.Launcher), pid $($earlier.Pid)) that was killed"
+        }
+    }
 
     $folders = [ordered]@{
         InstallDir = $CopyDir
@@ -121,12 +290,14 @@ function Invoke-WithGameRegistry {
     $copyPrefix = $CopyDir.TrimEnd('\') + '\'
 
     # Every key on the path, shallowest first: remember which ones the call creates.
-    $segments = $Key.Trim('\') -split '\\'
+    $segments = $Key -split '\\'
     $pathKeys = for ($i = 1; $i -le $segments.Count; $i++) { 'HKCU:\' + ($segments[0..($i - 1)] -join '\') }
     $pathExisted = @{}
     foreach ($p in $pathKeys) { $pathExisted[$p] = Test-Path -LiteralPath $p }
+    # Relative to HKCU, as the journal keeps them.
+    $createdKeys = @($pathKeys | Where-Object { -not $pathExisted[$_] } | ForEach-Object { $_.Substring('HKCU:\'.Length) })
 
-    $saved = @{}
+    $saved = [ordered]@{}
     foreach ($name in $folders.Keys) {
         $path = "HKCU:\$Key\$name"
         if (Test-Path -LiteralPath $path) {
@@ -145,6 +316,27 @@ function Invoke-WithGameRegistry {
         }
     }
 
+    # The journal goes to disk, atomically, before the first registry write.
+    $journalValues = [ordered]@{}
+    foreach ($name in $saved.Keys) {
+        $journalValues[$name] = [ordered]@{ existed = $saved[$name].Existed; value = $saved[$name].Value }
+    }
+    $journalText = [ordered]@{
+        version      = 1
+        launcher     = $Launcher
+        pid          = $PID
+        processStart = (Get-Process -Id $PID).StartTime.ToUniversalTime().ToString('o')
+        runDir       = $CopyDir
+        key          = $Key
+        values       = $journalValues
+        createdKeys  = $createdKeys
+    } | ConvertTo-Json -Depth 5
+    $journalFolder = Split-Path -Parent $JournalPath
+    if ($journalFolder) { New-Item -ItemType Directory -Path $journalFolder -Force | Out-Null }
+    $temp = "$JournalPath.tmp"
+    [System.IO.File]::WriteAllText($temp, $journalText, [System.Text.UTF8Encoding]::new($false))
+    Move-Item -LiteralPath $temp -Destination $JournalPath -Force
+
     try {
         foreach ($name in $folders.Keys) {
             $path = "HKCU:\$Key\$name"
@@ -153,23 +345,9 @@ function Invoke-WithGameRegistry {
         }
         & $ScriptBlock
     } finally {
-        foreach ($name in $folders.Keys) {
-            $path = "HKCU:\$Key\$name"
-            if ($saved[$name].Existed) {
-                $value = if ($null -eq $saved[$name].Value) { '' } else { $saved[$name].Value }
-                Set-Item -LiteralPath $path -Value $value
-            } elseif (Test-Path -LiteralPath $path) {
-                Remove-Item -LiteralPath $path -Recurse -Force
-            }
-        }
-        # Keys this call created, deepest first; stop at the first that is not empty.
-        for ($i = $pathKeys.Count - 1; $i -ge 0; $i--) {
-            $p = $pathKeys[$i]
-            if ($pathExisted[$p] -or -not (Test-Path -LiteralPath $p)) { continue }
-            $item = Get-Item -LiteralPath $p
-            if ($item.SubKeyCount -gt 0 -or $item.ValueCount -gt 0) { break }
-            try { Remove-Item -LiteralPath $p -Force } catch { break }
-        }
+        Restore-RegistryState -Key $Key -Saved $saved -CreatedKeys $createdKeys
+        # Only after the restore: a journal that survives a failed restore is the next start's way back.
+        Remove-Item -LiteralPath $JournalPath -Force -ErrorAction SilentlyContinue
     }
 }
 
@@ -206,4 +384,4 @@ public static extern bool RemoveFontResourceW(string lpFileName);
     $removed
 }
 
-Export-ModuleMember -Function Sync-GameCopy, Test-OriginalWing, Install-PatchIntoCopy, Invoke-WithGameRegistry, Remove-GameFonts
+Export-ModuleMember -Function Sync-GameCopy, Test-OriginalWing, Install-PatchIntoCopy, Invoke-WithGameRegistry, Get-RegistryJournalPath, Restore-RegistryFromJournal, Remove-GameFonts
