@@ -1,7 +1,8 @@
 # Workflow improvements for the decompilation and the patch: design
 
-Status: a prioritised list, agreed in conversation on 2026-12-19. Nothing here is built. The
-owner picks which items to plan.
+Status: a prioritised list, agreed in conversation on 2026-12-19. Nothing here is built.
+**The owner picked items 2 and 3 to plan first** (2026-12-19). Item 2 (`hr diffbuild`) lives in
+the Decompilation repo; item 3 (safe launching) touches both repos. Item 1 follows item 2.
 
 ## Why
 
