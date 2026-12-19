@@ -9,6 +9,7 @@
 #include "core/pause_clock.h"
 #include "core/render_scale.h"
 #include "core/scaling.h"
+#include "core/screenshot.h"
 #include "core/shadow_frame.h"
 #include "core/viewport.h"
 #include "platform/child_input.h"
@@ -17,25 +18,31 @@
 #include "platform/dpi_context.h"
 #include "platform/hidden_window.h"
 #include "platform/log.h"
+#include "platform/png_writer.h"
 #include "platform/message_spy.h"
 #include "platform/message_wait.h"
 #include "platform/presenter_d3d11.h"
 #include "platform/presenter_window.h"
 #include "platform/window_capture.h"
 #include "platform/window_subclass.h"
+#include "wing32/battle_view.h"
 #include "wing32/hooks.h"
 #include "wing32/rl_shadow.h"
 #include "wing32/runtime.h"
+#include "wing32/seh.h"
 
 #include <atomic>
 #include <chrono>
 #include <cstdint>
 #include <cstdio>
+#include <cstring>
 #include <exception>
+#include <filesystem>
 #include <functional>
 #include <map>
 #include <mutex>
 #include <optional>
+#include <stdexcept>
 #include <string>
 #include <thread>
 #include <vector>
@@ -298,6 +305,80 @@ void CALLBACK on_set_cursor_done(HWND window, UINT, ULONG_PTR sets_before, LRESU
     }
 }
 
+// F11 (config.screenshot_key): set by Input::on_key, taken by the next frame (presenter thread).
+std::atomic<bool> g_shot_requested{false};
+
+float read_float(std::uintptr_t at) {
+    float value;
+    std::memcpy(&value, reinterpret_cast<const void*>(at), sizeof value);
+    return value;
+}
+
+// The battle camera, or nullopt outside a battle or when the game's memory cannot be read.
+// No objects with destructors in the seh lambda: plain floats into a POD, built into text later.
+std::optional<core::CameraState> read_camera() {
+    const std::uintptr_t w = battle_view::data();
+    if (w == 0) {
+        return std::nullopt;
+    }
+    const core::GamefLayout& l = battle_view::layout();
+    core::CameraState camera{};
+    const bool ok = seh([&] {
+        camera.z = read_float(w + l.w_zoom);
+        camera.min = read_float(w + l.w_zoom_min);
+        camera.max = read_float(w + l.w_zoom_max);
+        camera.hmin = read_float(w + l.w_height_min);
+        camera.hmax = read_float(w + l.w_height_max);
+    });
+    return ok ? std::optional<core::CameraState>(camera) : std::nullopt;
+}
+
+// Saves the window (back buffer, before present) and the game frame as PNGs next to the DLL and
+// logs one line. A failure removes what this shot wrote and logs `shot: failed, <why>`.
+void take_shot(platform::D3DPresenter& d3d, const platform::WindowCapture& capture,
+               core::Size client, int render_factor) {
+    static int count = 0;
+    std::vector<std::filesystem::path> written;
+    try {
+        SYSTEMTIME now;
+        GetLocalTime(&now);
+        const core::ShotTime time{now.wYear,   now.wMonth,  now.wDay,
+                                  now.wHour,   now.wMinute, now.wSecond};
+        core::ShotInfo info;
+        info.window_file = core::shot_name(time, ++count, "window");
+        info.game_file = core::shot_name(time, count, "game");
+        info.client = client;
+        info.game = capture.size();
+        info.render_factor = render_factor;
+        info.camera = read_camera();
+
+        const auto dir = module_dir() / "screenshots";
+        std::filesystem::create_directories(dir);
+        std::string error;
+        written.push_back(dir / info.window_file);
+        if (!platform::write_png(written.back(), d3d.read_back().data(), client, error)) {
+            throw std::runtime_error(error);
+        }
+        written.push_back(dir / info.game_file);
+        if (!platform::write_png(written.back(), capture.pixels(), capture.size(), error)) {
+            throw std::runtime_error(error);
+        }
+        platform::log(core::shot_line(info));
+    } catch (const std::exception& e) {
+        for (const auto& path : written) {
+            std::error_code ignored;
+            std::filesystem::remove(path, ignored);
+        }
+        platform::log(std::string("shot: failed, ") + e.what());
+    } catch (...) {
+        for (const auto& path : written) {
+            std::error_code ignored;
+            std::filesystem::remove(path, ignored);
+        }
+        platform::log("shot: failed, unknown error");
+    }
+}
+
 class Input final : public platform::PresenterInput {
   public:
     void set_dest(core::Rect dest) { dest_ = dest; }
@@ -320,6 +401,15 @@ class Input final : public platform::PresenterInput {
         }
     }
     void on_key(UINT msg, WPARAM wparam, LPARAM lparam) override {
+        switch (core::screenshot_key_event(msg, wparam, lparam, settings().config.screenshot_key)) {
+        case core::ShotKey::Take:
+            g_shot_requested = true;
+            return;
+        case core::ShotKey::Swallow:
+            return;
+        case core::ShotKey::Pass:
+            break;
+        }
         const platform::ScopedDpiContext game_dpi(g_game_dpi.load());
         if (g_active && core::classify(msg, wparam) == core::Forward::Keyboard) {
             platform::post_key(g_glue, msg, wparam, lparam);
@@ -429,6 +519,10 @@ void presenter_body() {
             std::string("presenter: D3D11 ") +
             (d3d->driver() == platform::D3DPresenter::Driver::Hardware ? "hardware" : "WARP"));
 
+        platform::log(config.screenshot_key == 0
+                          ? "presenter: screenshot key none"
+                          : "presenter: screenshot key F" +
+                                std::to_string(config.screenshot_key - 0x70 + 1));
         platform::WindowCapture capture;
         store_content_rect(find_content_rect(glue));
         if (!capture.capture(glue, content_rect())) {
@@ -507,10 +601,11 @@ void presenter_body() {
             const core::Rect dest = core::dest_rect(client, {content.width, content.height},
                                                     config.scale, config.aspect);
             input.set_dest(dest);
-            rl_shadow::set_factor(config.render_scale == 1
-                                      ? 1
-                                      : core::render_factor(config.render_scale,
-                                                            {content.width, content.height}, dest));
+            const int render_factor =
+                config.render_scale == 1
+                    ? 1
+                    : core::render_factor(config.render_scale, {content.width, content.height}, dest);
+            rl_shadow::set_factor(render_factor);
             const HCURSOR game_cursor = g_cursor;
             const CursorSprite* sprite = nullptr;
             if (config.cursor == core::CursorMode::Scaled && game_cursor != nullptr) {
@@ -551,6 +646,9 @@ void presenter_body() {
                                  core::cursor_rect({g_cursor_x.load(), g_cursor_y.load()},
                                                    {content.width, content.height}, dest,
                                                    sprite->size, sprite->hotspot));
+            }
+            if (g_shot_requested.exchange(false)) {
+                take_shot(*d3d, capture, client, render_factor);
             }
             d3d->present(config.vsync);
             const auto t2 = Clock::now();

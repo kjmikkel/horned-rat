@@ -34,6 +34,7 @@ constexpr GamefLayout kGog{
     .w_active_width = 0x32968,
     .w_active_height = 0x3296C,
     .w_divisor = 0x329A0,
+    .w_zoom = 0x32730,
     .w_zoom_max = 0x327CC,
     .w_height_max = 0x327C8,
     .w_zoom_step = 0x327E8,

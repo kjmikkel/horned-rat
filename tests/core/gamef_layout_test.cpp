@@ -24,6 +24,7 @@ TEST_CASE("the GOG build of GAMEF.DLL has a layout", "[gamef_layout]") {
 TEST_CASE("the GOG build has the camera limits and the layout message", "[gamef_layout]") {
     const auto layout = gamef_layout(kGog);
     REQUIRE(layout);
+    CHECK(layout->w_zoom == 0x32730);
     CHECK(layout->w_zoom_max == 0x327CC);
     CHECK(layout->w_height_max == 0x327C8);
     CHECK(layout->w_zoom_step == 0x327E8);

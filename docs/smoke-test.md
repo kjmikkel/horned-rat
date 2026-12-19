@@ -103,3 +103,13 @@ The log item applies from A1 on. Later milestones add items here (window resizin
       (`1248x592` at x2, `1872x888` at x3); switching back leaves no overlay at the old size.
 - [ ] `horned-rat.log`: the `3D view xK` lines stay far under 50 ms avg (also wide at x3), and no
       `b1: second render too slow` line in normal play.
+
+### Debug screenshot
+- [ ] F11 in the menus: `screenshots/` next to the DLL gets `hr-…-window.png` and `hr-…-game.png`
+      (the window as presented, and the game's own frame); the log shows one `shot:` line ending
+      `camera none`.
+- [ ] F11 in a battle: both PNGs are right (the window one includes the sharp 3D view and the
+      cursor); the `shot:` line has `camera Z … (min …, max …), height …..…` and `render xK`.
+- [ ] Holding F11 saves one shot only, and the game never sees the key.
+- [ ] `screenshot_key = none`: F11 reaches the game, nothing is saved, no `shot:` line. The log
+      shows `presenter: screenshot key none` at start (`F11` by default).

@@ -8,6 +8,7 @@
 #include "wing32/runtime.h"
 #include "wing32/zoom.h"
 
+#include <atomic>
 #include <memory>
 #include <optional>
 
@@ -21,6 +22,7 @@ std::optional<core::GamefLayout> g_layout;
 std::uintptr_t g_base = 0;
 HWND g_view = nullptr;
 std::unique_ptr<platform::Subclass> g_subclass;
+std::atomic<std::uintptr_t> g_data{0};
 
 void off(const std::string& why) {
     g_state = State::Off;
@@ -64,6 +66,7 @@ void on_window_created(HWND window, const std::string& class_name) {
                 rl_shadow::on_view_destroyed();
                 zoom::on_view_destroyed(hwnd);
                 g_view = nullptr;
+                g_data.store(0);
             }
             return CallWindowProcA(original, hwnd, msg, wparam, lparam);
         });
@@ -74,6 +77,7 @@ void before_blit(HDC dest, HDC src) {
         return;
     }
     const auto w = static_cast<std::uintptr_t>(GetWindowLongA(GetParent(g_view), 4));
+    g_data.store(w);
     if (w == 0) {
         return;
     }
@@ -84,5 +88,7 @@ void before_blit(HDC dest, HDC src) {
 const core::GamefLayout& layout() { return *g_layout; }
 
 std::uintptr_t base() { return g_base; }
+
+std::uintptr_t data() { return g_data.load(); }
 
 } // namespace hr::wing32::battle_view

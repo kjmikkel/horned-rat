@@ -38,6 +38,7 @@ struct GamefLayout {
     std::uint32_t w_active_height;
     std::uint32_t w_divisor;
     // Camera limits (floats, Stage B2 spec §2).
+    std::uint32_t w_zoom;
     std::uint32_t w_zoom_max;
     std::uint32_t w_height_max;
     std::uint32_t w_zoom_step;
