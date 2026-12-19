@@ -286,6 +286,42 @@ Describe 'Invoke-WithGameRegistry' {
         $created[-2..-1] | Should -Be @($base, $key)
     }
 
+    It 'the journal is on disk before the first registry write' {
+        Set-TestRegistryValue "HKCU:\$key\InstallDir" 'C:\gog'
+        $observed = @{ JournalExisted = $null; Json = $null }
+        $probe = $journal
+        # The first redirect write throws, so nothing is written; the restore's Set-Item calls are no-ops.
+        Mock -ModuleName GameCopy Set-Item { }
+        Mock -ModuleName GameCopy Set-Item {
+            $observed.JournalExisted = Test-Path -LiteralPath $probe
+            if ($observed.JournalExisted) { $observed.Json = Get-Content -Raw -LiteralPath $probe | ConvertFrom-Json }
+            throw 'first redirect write failed'
+        }.GetNewClosure() -ParameterFilter { $Value -eq $copy }
+
+        { Invoke-WithGameRegistry -CopyDir $copy -Key $key -ScriptBlock { 1 } } | Should -Throw '*first redirect write failed*'
+
+        $observed.JournalExisted | Should -BeTrue
+        $observed.Json.values.InstallDir.value | Should -Be 'C:\gog'
+        # The failed run is still restored and its journal deleted.
+        (Get-Item "HKCU:\$key\InstallDir").GetValue('') | Should -Be 'C:\gog'
+        $journal | Should -Not -Exist
+    }
+
+    It 'a non-ASCII path survives the journal round trip byte for byte' {
+        $path = 'C:\Spiele\M' + [char] 0xFC + 'll\' + [char] 0x4E2D + [char] 0x6587 + '\SAVE'
+        Set-TestRegistryValue "HKCU:\$key\SaveDir" 'C:\copy\SAVE'
+        New-TestJournal -Path $journal -Key $key -Pid ([int]::MaxValue) -Start ([datetime]::UtcNow) -Values @{
+            SaveDir = @{ existed = $true; value = $path }
+        }
+        # What the writer produces: UTF-8 without a BOM.
+        $bytes = [System.IO.File]::ReadAllBytes($journal)
+        $bytes[0] | Should -Be ([byte][char] '{')
+        [System.Text.Encoding]::UTF8.GetString($bytes) | Should -BeLike ('*M' + [char] 0xFC + 'll*')
+
+        Restore-RegistryFromJournal -JournalPath $journal | Should -Be @('SaveDir')
+        (Get-Item "HKCU:\$key\SaveDir").GetValue('') | Should -BeExactly $path
+    }
+
     It 'deletes the journal when the run throws, after restoring' {
         Set-TestRegistryValue "HKCU:\$key\SaveDir" 'C:\gog\SAVE'
         { Invoke-WithGameRegistry -CopyDir $copy -Key $key -ScriptBlock { throw 'boom' } } | Should -Throw '*boom*'

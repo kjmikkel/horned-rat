@@ -116,7 +116,9 @@ function Read-RegistryJournal {
     }
 
     try {
-        $json = Get-Content -Raw -LiteralPath $JournalPath | ConvertFrom-Json -ErrorAction Stop
+        # The writer emits UTF-8 without a BOM; Windows PowerShell 5.1's Get-Content would read that as ANSI.
+        $text = [System.IO.File]::ReadAllText($JournalPath, [System.Text.UTF8Encoding]::new($false))
+        $json = $text | ConvertFrom-Json -ErrorAction Stop
         if ($json -isnot [pscustomobject]) { throw 'not a JSON object' }
         if ((Get-JournalField $json 'version') -ne 1) { throw 'unsupported version' }
 
