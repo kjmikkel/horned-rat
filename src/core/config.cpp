@@ -137,6 +137,24 @@ constexpr Field kFields[] = {
      [](Config& c, std::string_view v) { return assign(c.game_debug, parse_bool(v)); }},
     {"debug.message_census",
      [](Config& c, std::string_view v) { return assign(c.message_census, parse_bool(v)); }},
+    {"debug.screenshot_key",
+     [](Config& c, std::string_view v) {
+         const auto s = to_lower(v);
+         if (s == "none") {
+             c.screenshot_key = 0;
+             return true;
+         }
+         // F1..F12 -> VK_F1 (0x70) .. VK_F12 (0x7B); core stays free of <windows.h>.
+         if (s.size() < 2 || s[0] != 'f') {
+             return false;
+         }
+         int n = 0;
+         if (!parse_int(std::string_view(s).substr(1), n) || n < 1 || n > 12) {
+             return false;
+         }
+         c.screenshot_key = 0x70 + n - 1;
+         return true;
+     }},
 };
 
 const Field* find_field(std::string_view name) {
@@ -188,6 +206,7 @@ zoom_out     = 3           ; battle camera range: 1 (original) .. 3
 log          = true        ; horned-rat.log
 game_debug   = true        ; capture the game's own OutputDebugStringA output
 message_census = false     ; log which messages the game's windows receive (diagnostics)
+screenshot_key = F11       ; saves the window and the game frame as PNGs: F1..F12 | none
 )ini";
 }
 

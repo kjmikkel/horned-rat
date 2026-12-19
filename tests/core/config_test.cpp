@@ -20,8 +20,10 @@ TEST_CASE("every key is read", "[config]") {
                                "[display]\nmode = borderless\nwindow_size = 1920x1440\n"
                                "scale = integer\naspect = stretch\nvsync = no\ncursor = native\n"
                                "render_scale = 2\nzoom_out = 2.5\n"
-                               "[debug]\nlog = off\ngame_debug = 0\nmessage_census = on\n");
+                               "[debug]\nlog = off\ngame_debug = 0\nmessage_census = on\n"
+                               "screenshot_key = F2\n");
     CHECK(r.warnings.empty());
+    CHECK(r.config.screenshot_key == 0x71);
     CHECK_FALSE(r.config.enabled);
     CHECK(r.config.background == Background::Pause);
     CHECK(r.config.mode == DisplayMode::Borderless);
@@ -35,6 +37,25 @@ TEST_CASE("every key is read", "[config]") {
     CHECK(r.config.cursor == CursorMode::Native);
     CHECK(r.config.render_scale == 2);
     CHECK(r.config.zoom_out == 2.5f);
+}
+
+TEST_CASE("screenshot_key is F11 by default", "[config]") {
+    CHECK(load_config("").config.screenshot_key == 0x7A);
+}
+
+TEST_CASE("screenshot_key reads F1 to F12 and none", "[config]") {
+    CHECK(load_config("[debug]\nscreenshot_key = F1\n").config.screenshot_key == 0x70);
+    CHECK(load_config("[debug]\nscreenshot_key = f12\n").config.screenshot_key == 0x7B);
+    CHECK(load_config("[debug]\nscreenshot_key = none\n").config.screenshot_key == 0);
+    CHECK(load_config("[debug]\nscreenshot_key = F9\n").warnings.empty());
+}
+
+TEST_CASE("an invalid screenshot_key warns and stays F11", "[config]") {
+    for (const char* bad : {"F0", "F13", "F", "PrtScn", "11", "", "F1x"}) {
+        const auto r = load_config(std::string("[debug]\nscreenshot_key = ") + bad + "\n");
+        CHECK(r.config.screenshot_key == 0x7A);
+        CHECK(r.warnings.size() == 1);
+    }
 }
 
 TEST_CASE("an invalid cursor mode warns and keeps scaled", "[config]") {

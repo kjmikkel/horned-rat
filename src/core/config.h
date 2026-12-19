@@ -29,6 +29,7 @@ struct Config {
     bool log = true;
     bool game_debug = true;
     bool message_census = false; // diagnostics: log the messages the game's windows receive
+    int screenshot_key = 0x7A;   // virtual-key code, VK_F1 (0x70) .. VK_F12 (0x7B); 0 = none
 
     friend bool operator==(const Config&, const Config&) = default;
 };
