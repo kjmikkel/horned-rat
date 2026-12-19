@@ -8,7 +8,7 @@ $ErrorActionPreference = 'Stop'
 $script:OriginalWingHash = 'dfc3a949141dad973ad2eb4b66e3c8dc8dc7851fe8f360cd42697aab439d70c0'
 
 # Top-level names the mirror never copies: the patch's files and the patch's own output.
-$script:MirrorSkip = @('wing32.dll', 'wing32_orig.dll', 'horned-rat.ini', 'horned-rat.log')
+$script:MirrorSkip = @('wing32.dll', 'wing32_orig.dll', 'horned-rat.*')
 
 function Sync-GameCopy {
     <#
@@ -29,7 +29,7 @@ function Sync-GameCopy {
     $copied = [System.Collections.Generic.List[string]]::new()
     foreach ($file in Get-ChildItem -LiteralPath $gogRoot -Recurse -File -Force) {
         $relative = $file.FullName.Substring($gogRoot.Length).TrimStart('\')
-        if ($relative -notmatch '\\' -and $script:MirrorSkip -contains $relative.ToLowerInvariant()) { continue }
+        if ($relative -notmatch '\\' -and ($script:MirrorSkip | Where-Object { $relative -like $_ })) { continue }
 
         $target = Join-Path $CopyDir $relative
         if (Test-Path -LiteralPath $target) {

@@ -72,6 +72,16 @@ Describe 'Sync-GameCopy' {
         Get-Text (Join-Path $copy 'horned-rat.ini') | Should -Be 'my ini'
     }
 
+    It 'skips every top-level horned-rat.* file, whatever the case or extension' {
+        New-TestFile (Join-Path $gog 'Horned-Rat.bak') 'bak' $old
+        New-TestFile (Join-Path $gog 'FILE\horned-rat.bak') 'nested bak' $old
+        $copied = @(Sync-GameCopy -GogDir $gog -CopyDir $copy)
+        $copied | Should -Not -Contain 'Horned-Rat.bak'
+        $copied | Should -Contain 'FILE/horned-rat.bak'
+        Join-Path $copy 'Horned-Rat.bak' | Should -Not -Exist
+    }
+
+
     It 'only skips the patch names at the top level' {
         New-TestFile (Join-Path $gog 'sub\wing32.dll') 'nested' $old
         Sync-GameCopy -GogDir $gog -CopyDir $copy | Should -Contain 'sub/wing32.dll'
