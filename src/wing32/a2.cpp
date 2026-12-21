@@ -237,8 +237,33 @@ class BattleOverlay {
     int mostly_hidden_ = 0;
 };
 
+// Runs on the game thread, which owns the game's windows, for platform::send_set_cursor: the
+// cursor the game set with SetCursor while it handled WM_SETCURSOR, else the window's class
+// cursor, else unchanged (A2 spec §5.3). Read on the presenter thread instead, the class of a
+// window the game was destroying vanished under USER32 (issue #9).
+void take_set_cursor(WPARAM wparam, LPARAM lparam) {
+    const std::uint32_t sets_before = g_cursor_sets;
+    const platform::SetCursorAnswer answer = platform::answer_set_cursor(wparam, lparam);
+    const bool game_set = g_cursor_sets.load() != sets_before;
+    const auto chosen =
+        core::cursor_after_set_cursor(game_set, reinterpret_cast<std::uintptr_t>(g_cursor.load()),
+                                      reinterpret_cast<std::uintptr_t>(answer.class_cursor));
+    const auto next = reinterpret_cast<HCURSOR>(chosen);
+    if (g_cursor.exchange(next) != next) {
+        char line[160];
+        std::snprintf(line, sizeof line, "diag: cursor 0x%p (%s '%s')", static_cast<void*>(next),
+                      game_set ? "set by the game in" : "class cursor of",
+                      class_of(answer.window).c_str());
+        platform::log(line);
+    }
+}
+
 // Runs on the game thread for every message of the main window (A2 spec §5.4).
 LRESULT glue_proc(HWND window, UINT msg, WPARAM wparam, LPARAM lparam, WNDPROC original) {
+    if (msg == platform::set_cursor_message()) {
+        take_set_cursor(wparam, lparam);
+        return 0;
+    }
     if (const char* name = watched_name(msg)) {
         const WPARAM filtered = g_active ? core::game_activation(settings().config.background, msg,
                                                                  wparam, g_app_active)
@@ -286,23 +311,6 @@ LRESULT glue_proc(HWND window, UINT msg, WPARAM wparam, LPARAM lparam, WNDPROC o
         }
     }
     return result;
-}
-
-// Runs on the presenter thread once the game thread has handled a forwarded WM_SETCURSOR
-// (platform::send_set_cursor; `sets_before` = g_cursor_sets when it was sent).
-void CALLBACK on_set_cursor_done(HWND window, UINT, ULONG_PTR sets_before, LRESULT) {
-    const bool game_set = g_cursor_sets.load() != static_cast<std::uint32_t>(sets_before);
-    const auto class_cursor = static_cast<std::uintptr_t>(GetClassLongPtrA(window, GCLP_HCURSOR));
-    const auto chosen = core::cursor_after_set_cursor(
-        game_set, reinterpret_cast<std::uintptr_t>(g_cursor.load()), class_cursor);
-    const auto next = reinterpret_cast<HCURSOR>(chosen);
-    if (g_cursor.exchange(next) != next) {
-        char line[160];
-        std::snprintf(line, sizeof line, "diag: cursor 0x%p (%s '%s')", static_cast<void*>(next),
-                      game_set ? "set by the game in" : "class cursor of",
-                      class_of(window).c_str());
-        platform::log(line);
-    }
 }
 
 // F11 (config.screenshot_key): set by Input::on_key, taken by the next frame (presenter thread).
@@ -401,8 +409,7 @@ class Input final : public platform::PresenterInput {
         if (g_active && core::classify(msg, wparam) == core::Forward::Mouse) {
             const POINT root{content.x + g.x, content.y + g.y};
             if (msg != WM_MOUSEWHEEL) {
-                platform::send_set_cursor(g_glue, root, msg, &on_set_cursor_done,
-                                          g_cursor_sets.load());
+                platform::send_set_cursor(g_glue, root, msg);
             }
             platform::post_mouse(g_glue, msg, wparam, root);
         }
