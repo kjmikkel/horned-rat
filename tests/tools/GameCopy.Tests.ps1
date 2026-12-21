@@ -156,7 +156,7 @@ Describe 'Invoke-WithGameRegistry' {
         $base = "Software\HornedRatTest\$([guid]::NewGuid())"
         $key = "$base\WarHammFB"
         $copy = Join-Path $TestDrive ([guid]::NewGuid())
-        # Never the real journal under %LOCALAPPDATA%.
+        # Never the real journal under %USERPROFILE%.
         $journal = Join-Path $TestDrive 'journal.json'
         $PSDefaultParameterValues['Invoke-WithGameRegistry:JournalPath'] = $journal
         $PSDefaultParameterValues['Restore-RegistryFromJournal:JournalPath'] = $journal
@@ -506,8 +506,10 @@ Describe 'Get-RegistryJournalPath' {
         Get-RegistryJournalPath -Path 'X:\somewhere\j.json' | Should -Be 'X:\somewhere\j.json'
     }
 
-    It 'defaults to one fixed per-user file under LOCALAPPDATA' {
-        Get-RegistryJournalPath | Should -Be (Join-Path $env:LOCALAPPDATA 'HornedRat\registry-journal.json')
+    It 'defaults to one fixed per-user file in the home folder, not under LOCALAPPDATA' {
+        # hr runs under the Microsoft Store's Python, whose writes under %LOCALAPPDATA% go to a
+        # private copy this script never sees; the home folder is the same for both.
+        Get-RegistryJournalPath | Should -Be (Join-Path $env:USERPROFILE '.horned-rat\registry-journal.json')
     }
 }
 
