@@ -125,4 +125,6 @@ The log item applies from A1 on. Later milestones add items here (window resizin
 - [ ] Holding F11 saves one shot only, and the game never sees the key.
 - [ ] `screenshot_key = none`: F11 reaches the game, nothing is saved, no `shot:` line. The log
       shows `presenter: screenshot key none` at start (`F11` by default).
-- [ ] Do not bind F10 or F12: F10 opens the window's menu mode, and F12 is the debugger-break key.
+- [ ] `screenshot_key = F10`: F10 saves a shot and the window does not enter menu mode (the
+      picture keeps moving, the next click reaches the game). Alt+F4 still closes the window.
+      Do not bind F12, the debugger-break key.
