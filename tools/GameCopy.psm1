@@ -123,6 +123,9 @@ function Get-BuildStamp {
 # The five path subkeys the game reads under its registry key; the journal holds exactly these.
 $script:GameRegistryNames = @('InstallDir', 'LocalDir', 'RemoteDir', 'SaveDir', 'UpdateDir')
 
+# True while Invoke-WithGameRegistry runs its script block in this process.
+$script:RegistryRunActive = $false
+
 function Get-RegistryJournalPath {
     <#
     .SYNOPSIS
@@ -271,11 +274,16 @@ function Restore-RegistryFromJournal {
 function Test-JournalLauncherAlive {
     # True when the journal's pid is a running process started at the journal's processStart (within
     # 2 s), so a reused pid does not count. A process whose start time cannot be read counts as alive.
+    # This process is never alive here: Invoke-WithGameRegistry refuses a nested run itself, so a
+    # journal with this pid and start is one an earlier run in this shell left (its restore failed).
     param([Parameter(Mandatory)] $Journal)
 
+    if ($Journal.Pid -eq $PID) { return $false }
     $process = Get-Process -Id $Journal.Pid -ErrorAction SilentlyContinue
     if (-not $process) { return $false }
     try {
+        # StartTime is local time, but it keeps .NET's flag for the repeated hour when DST ends, so
+        # ToUniversalTime() gives back the exact creation time then too (checked on pwsh 7 and 5.1).
         $started = $process.StartTime.ToUniversalTime()
     } catch {
         return $true
@@ -304,6 +312,13 @@ function Invoke-WithGameRegistry {
     )
 
     $Key = $Key.Trim('\')
+    # [System.IO.File] resolves a relative path against the process's folder, not the session's.
+    $JournalPath = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($JournalPath)
+
+    # A run inside a run would find its own process's journal and take it for a dead one.
+    if ($script:RegistryRunActive) {
+        throw "a run of the game is already running in this process; nothing was changed"
+    }
 
     # A journal from a launcher that is still running means two launchers at once: change nothing.
     # One from a launcher that is gone is healed first, so the values saved below are the real ones.
@@ -381,10 +396,29 @@ function Invoke-WithGameRegistry {
     } | ConvertTo-Json -Depth 5
     $journalFolder = Split-Path -Parent $JournalPath
     if ($journalFolder) { New-Item -ItemType Directory -Path $journalFolder -Force | Out-Null }
-    $temp = "$JournalPath.tmp"
-    [System.IO.File]::WriteAllText($temp, $journalText, [System.Text.UTF8Encoding]::new($false))
-    Move-Item -LiteralPath $temp -Destination $JournalPath -Force
+    # The temp file is named as hr names its own, '<journal>.<pid>.tmp': two launchers starting at
+    # once never write the same one, and hr sweeps one left by a killed launcher once it is a minute
+    # old (a write and a move take milliseconds, so never one in use).
+    $temp = "$JournalPath.$PID.tmp"
+    try {
+        [System.IO.File]::WriteAllText($temp, $journalText, [System.Text.UTF8Encoding]::new($false))
+    } catch {
+        throw "cannot write the registry journal '$temp' ($($_.Exception.Message)); nothing was changed"
+    }
+    # File.Move never replaces a file, as hr's create does not: a journal another launcher wrote
+    # since the check above is left as it is, and this run stops.
+    try {
+        [System.IO.File]::Move($temp, $JournalPath)
+    } catch {
+        $reason = $_.Exception.Message
+        Remove-Item -LiteralPath $temp -Force -ErrorAction SilentlyContinue
+        if (Test-Path -LiteralPath $JournalPath) {
+            throw "another launcher wrote '$JournalPath' while this one was starting; nothing was changed"
+        }
+        throw "cannot write the registry journal '$JournalPath' ($reason); nothing was changed"
+    }
 
+    $script:RegistryRunActive = $true
     try {
         foreach ($name in $folders.Keys) {
             $path = "HKCU:\$Key\$name"
@@ -393,9 +427,13 @@ function Invoke-WithGameRegistry {
         }
         & $ScriptBlock
     } finally {
-        Restore-RegistryState -Key $Key -Saved $saved -CreatedKeys $createdKeys
-        # Only after the restore: a journal that survives a failed restore is the next start's way back.
-        Remove-Item -LiteralPath $JournalPath -Force -ErrorAction SilentlyContinue
+        try {
+            Restore-RegistryState -Key $Key -Saved $saved -CreatedKeys $createdKeys
+            # Only after the restore: a journal that survives a failed restore is the next start's way back.
+            Remove-Item -LiteralPath $JournalPath -Force -ErrorAction SilentlyContinue
+        } finally {
+            $script:RegistryRunActive = $false
+        }
     }
 }
 
