@@ -246,7 +246,10 @@ synchronisation with the game's drawing).
   `GetStatus` reports them as playing).
 - **Music:** MCI devices (`mciSendCommandA`) and MIDI streams (`midiStream*`) are tracked
   (`core::PlaybackPause`) and paused while held. An MCI device resumes with the game's own end
-  notification, for its tune repeats.
+  notification, for its tune repeats. `MIDI.DLL` imports its MCI functions from GOG's `WINMS.dll`,
+  which plays sequencer devices itself on MIDI streams of its own and passes the rest to WINMM; its
+  device ids are its own. So MCI is tracked per layer (`core::MciTracker`, one for WINMM and one
+  for `WINMS.dll`), and each layer's devices are paused through that layer (issue #8).
 - **Diagnostics that stay:** a first-chance access-violation log (`platform::AccessViolationLog`,
   first 5, with module+offset and stack), since the game exits with its own handler's code; the
   hold logs its thread and the counts of paused buffers, devices and streams; the performance

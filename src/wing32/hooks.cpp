@@ -6,6 +6,7 @@
 #include "core/display_mode.h"
 #include "core/game_modules.h"
 #include "core/input_map.h"
+#include "core/mci_tracker.h"
 #include "core/playback_pause.h"
 #include "core/sample_limiter.h"
 #include "core/sound_pause.h"
@@ -38,6 +39,13 @@
 
 static_assert(hr::core::kDsbcapsPrimaryBuffer == DSBCAPS_PRIMARYBUFFER);
 static_assert(hr::core::kDsbcapsGlobalFocus == DSBCAPS_GLOBALFOCUS);
+static_assert(hr::core::kMciOpen == MCI_OPEN);
+static_assert(hr::core::kMciClose == MCI_CLOSE);
+static_assert(hr::core::kMciPlay == MCI_PLAY);
+static_assert(hr::core::kMciStop == MCI_STOP);
+static_assert(hr::core::kMciPause == MCI_PAUSE);
+static_assert(hr::core::kMciResume == MCI_RESUME);
+static_assert(hr::core::kMciNotify == MCI_NOTIFY);
 
 #pragma intrinsic(_ReturnAddress)
 
@@ -354,42 +362,55 @@ HRESULT WINAPI hook_DirectSoundCreate(LPCGUID guid, LPDIRECTSOUND* sound, LPUNKN
 // ---- MIDI (background = pause) ----
 
 // The game's music plays in Windows' own threads, so a held game cannot pause it: the menus use
-// MCI sequencer devices (MIDI.dll, WHSHR.exe), the videos MIDI streams (OMNI000R.DLL). The hooks
-// record them; pause_game_sounds pauses and resumes them through wing32's own (unhooked) imports.
-core::PlaybackPause g_mci_pause;
+// MCI sequencer devices (MIDI.DLL, WHSHR.EXE), the videos MIDI streams (OMNI000R.DLL). The hooks
+// record them; pause_game_sounds pauses and resumes them through the original functions.
+//
+// MIDI.DLL imports its MCI functions from GOG's WINMS.dll, not WINMM (issue #8). WINMS plays a
+// sequencer device opened with a file itself, on MIDI streams of its own (its WINMM imports are
+// hooked, so g_stream_pause sees those streams too), and passes every other command on to WINMM.
+// Its device ids are its own, so each layer has its own tracker.
+core::MciTracker g_winmm_mci;
+core::MciTracker g_winms_mci;
 core::PlaybackPause g_stream_pause;
 
-// How the game last started each MCI device, so a resume plays on with the game's own end
-// notification (its tune repeats depend on it).
-struct MciPlay {
-    DWORD_PTR callback = 0;
-    bool notify = false;
-};
-std::mutex g_mci_mutex;
-std::map<MCIDEVICEID, MciPlay> g_mci_plays;
+using MciSend = MCIERROR(WINAPI*)(MCIDEVICEID, UINT, DWORD_PTR, DWORD_PTR);
+
+// WINMS.dll's own mciSendCommandA (its export, not a hooked import slot); null without WINMS.
+MciSend winms_mciSendCommandA() {
+    static std::atomic<MciSend> cached{nullptr};
+    MciSend send = cached.load();
+    if (send == nullptr) {
+        if (const HMODULE winms = GetModuleHandleW(L"winms.dll")) {
+            send = reinterpret_cast<MciSend>(::GetProcAddress(winms, "mciSendCommandA"));
+            cached.store(send);
+        }
+    }
+    return send;
+}
 
 class MciControl final : public core::PlaybackPause::Control {
   public:
+    MciControl(MciSend send, const core::MciTracker& tracker) : send_(send), tracker_(tracker) {}
+
     bool pause_if_playing(std::uintptr_t id) override {
         const auto device = static_cast<MCIDEVICEID>(id);
         MCI_STATUS_PARMS status{};
         status.dwItem = MCI_STATUS_MODE;
-        return mciSendCommandA(device, MCI_STATUS, MCI_STATUS_ITEM,
-                               reinterpret_cast<DWORD_PTR>(&status)) == 0 &&
-               status.dwReturn == MCI_MODE_PLAY && mciSendCommandA(device, MCI_PAUSE, 0, 0) == 0;
+        return send_(device, MCI_STATUS, MCI_STATUS_ITEM, reinterpret_cast<DWORD_PTR>(&status)) ==
+                   0 &&
+               status.dwReturn == MCI_MODE_PLAY && send_(device, MCI_PAUSE, 0, 0) == 0;
     }
     void resume(std::uintptr_t id) override {
         const auto device = static_cast<MCIDEVICEID>(id);
-        MciPlay play;
-        {
-            const std::lock_guard lock(g_mci_mutex);
-            play = g_mci_plays[device];
-        }
+        const core::MciTracker::Play play = tracker_.last_play(device);
         MCI_PLAY_PARMS params{};
         params.dwCallback = play.callback;
-        mciSendCommandA(device, MCI_PLAY, play.notify ? MCI_NOTIFY : 0,
-                        reinterpret_cast<DWORD_PTR>(&params));
+        send_(device, MCI_PLAY, play.notify ? MCI_NOTIFY : 0, reinterpret_cast<DWORD_PTR>(&params));
     }
+
+  private:
+    MciSend send_;
+    const core::MciTracker& tracker_;
 };
 
 class StreamControl final : public core::PlaybackPause::Control {
@@ -412,6 +433,8 @@ const char* mci_command_name(UINT msg) {
         return "MCI_STOP";
     case MCI_PAUSE:
         return "MCI_PAUSE";
+    case MCI_RESUME:
+        return "MCI_RESUME";
     case MCI_SEEK:
         return "MCI_SEEK";
     default:
@@ -419,34 +442,45 @@ const char* mci_command_name(UINT msg) {
     }
 }
 
+// Logs and tracks one MCI command the game sent through `layer` ("" for WINMM, "WINMS ").
+void track_mci(core::MciTracker& tracker, const char* layer, MCIDEVICEID device, UINT msg,
+               DWORD_PTR flags, DWORD_PTR param, MCIERROR result) {
+    core::MciCommand command{device, msg, static_cast<std::uint32_t>(flags), 0, 0};
+    if (result == 0 && param != 0) {
+        if (msg == MCI_OPEN) {
+            command.opened = reinterpret_cast<const MCI_OPEN_PARMSA*>(param)->wDeviceID;
+        } else if (msg == MCI_PLAY) {
+            command.callback = reinterpret_cast<const MCI_GENERIC_PARMS*>(param)->dwCallback;
+        }
+    }
+    if (const char* name = mci_command_name(msg)) {
+        platform::log(std::string("diag: ") + layer + "mciSendCommandA(" + std::to_string(device) +
+                      ", " + name + ") -> " + std::to_string(result) +
+                      (msg == MCI_OPEN && result == 0
+                           ? ", device " + std::to_string(command.opened)
+                           : std::string()));
+    }
+    tracker.sent(command, result);
+}
+
 MCIERROR WINAPI hook_mciSendCommandA(MCIDEVICEID device, UINT msg, DWORD_PTR flags,
                                      DWORD_PTR param) {
     const MCIERROR result = mciSendCommandA(device, msg, flags, param); // wing32's own import
     platform::guarded(
         "mciSendCommandA",
-        [&] {
-            if (const char* name = mci_command_name(msg)) {
-                platform::log(std::string("diag: mciSendCommandA(") + std::to_string(device) +
-                              ", " + name + ") -> " + std::to_string(result));
-            }
-            if (result != 0) {
-                return;
-            }
-            if (msg == MCI_OPEN && param != 0) {
-                g_mci_pause.opened(reinterpret_cast<const MCI_OPEN_PARMSA*>(param)->wDeviceID);
-            } else if (msg == MCI_CLOSE) {
-                g_mci_pause.closed(device);
-            } else if (msg == MCI_PLAY) {
-                const std::lock_guard lock(g_mci_mutex);
-                MciPlay& play = g_mci_plays[device];
-                play.notify = (flags & MCI_NOTIFY) != 0;
-                play.callback =
-                    param != 0 ? reinterpret_cast<const MCI_GENERIC_PARMS*>(param)->dwCallback : 0;
-            } else if (msg == MCI_STOP) {
-                g_mci_pause.set_running(device, false);
-            }
-        },
-        [] {});
+        [&] { track_mci(g_winmm_mci, "", device, msg, flags, param, result); }, [] {});
+    return result;
+}
+
+// MIDI.DLL's mciSendCommandA, imported from WINMS.dll.
+MCIERROR WINAPI hook_winms_mciSendCommandA(MCIDEVICEID device, UINT msg, DWORD_PTR flags,
+                                           DWORD_PTR param) {
+    const MciSend send = winms_mciSendCommandA();
+    const MCIERROR result =
+        send != nullptr ? send(device, msg, flags, param) : MCIERR_INTERNAL; // never: it is loaded
+    platform::guarded(
+        "WINMS mciSendCommandA",
+        [&] { track_mci(g_winms_mci, "WINMS ", device, msg, flags, param, result); }, [] {});
     return result;
 }
 
@@ -1093,6 +1127,7 @@ const HookSpec kHooks[] = {
     {"KERNEL32.dll", "GetTickCount", reinterpret_cast<void*>(&hook_GetTickCount)},
     {"WINMM.dll", "timeGetTime", reinterpret_cast<void*>(&hook_timeGetTime)},
     {"WINMM.dll", "mciSendCommandA", reinterpret_cast<void*>(&hook_mciSendCommandA)},
+    {"WINMS.dll", "mciSendCommandA", reinterpret_cast<void*>(&hook_winms_mciSendCommandA)},
     {"WINMM.dll", "midiStreamOpen", reinterpret_cast<void*>(&hook_midiStreamOpen)},
     {"WINMM.dll", "midiStreamClose", reinterpret_cast<void*>(&hook_midiStreamClose)},
     {"WINMM.dll", "midiStreamRestart", reinterpret_cast<void*>(&hook_midiStreamRestart)},
@@ -1153,19 +1188,30 @@ void pause_game_sounds(bool paused) {
     DirectSoundControl control;
     if (paused) {
         const auto counts = g_sound_pause.pause(control);
-        MciControl mci;
+        // WINMS first: it passes the devices it does not play itself on to WINMM, whose hook then
+        // sees them paused.
+        int winms_devices = 0;
+        if (const MciSend send = winms_mciSendCommandA()) {
+            MciControl winms(send, g_winms_mci);
+            winms_devices = g_winms_mci.pause(winms);
+        }
+        MciControl winmm(&mciSendCommandA, g_winmm_mci);
         StreamControl streams;
-        const int devices = g_mci_pause.pause(mci);
+        const int devices = g_winmm_mci.pause(winmm) + winms_devices;
         const int midi = g_stream_pause.pause(streams);
         platform::log("presenter: stopped " + std::to_string(counts.stopped) + " of " +
                       std::to_string(counts.known) + " known sound buffers, paused " +
-                      std::to_string(devices) + " MCI devices and " + std::to_string(midi) +
-                      " MIDI streams");
+                      std::to_string(devices) + " MCI devices (" + std::to_string(winms_devices) +
+                      " through WINMS) and " + std::to_string(midi) + " MIDI streams");
     } else {
         g_sound_pause.resume(control);
-        MciControl mci;
+        if (const MciSend send = winms_mciSendCommandA()) {
+            MciControl winms(send, g_winms_mci);
+            g_winms_mci.resume(winms);
+        }
+        MciControl winmm(&mciSendCommandA, g_winmm_mci);
         StreamControl streams;
-        g_mci_pause.resume(mci);
+        g_winmm_mci.resume(winmm);
         g_stream_pause.resume(streams);
     }
 }
