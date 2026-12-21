@@ -127,14 +127,16 @@ function Get-RegistryJournalPath {
     <#
     .SYNOPSIS
     The registry journal's path: the given one, else one fixed per-user file, so that run-game.ps1
-    and `hr` (which use different run folders) find the same journal.
+    and `hr` (which use different run folders) find the same journal. It is in the home folder, not
+    under %LOCALAPPDATA%: hr runs under the Microsoft Store's Python, whose writes there go to a
+    private copy (AppData\Local\Packages\<python>\LocalCache) that this script never sees.
     #>
     [CmdletBinding()]
     [OutputType([string])]
     param([string] $Path)
 
     if ($Path) { return $Path }
-    Join-Path $env:LOCALAPPDATA 'HornedRat\registry-journal.json'
+    Join-Path $env:USERPROFILE '.horned-rat\registry-journal.json'
 }
 
 function Read-RegistryJournal {
