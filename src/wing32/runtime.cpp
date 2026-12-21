@@ -1,6 +1,7 @@
 #include "wing32/runtime.h"
 
 #include "core/game_modules.h"
+#include "hr_stamp.h"
 #include "platform/log.h"
 #include "platform/modules.h"
 #include "platform/wing_forward.h"
@@ -60,7 +61,7 @@ void initialize() {
         static platform::Log log_file(dir / "horned-rat.log");
         platform::set_global_log(&log_file);
     }
-    platform::log("horned-rat " HR_VERSION " loaded");
+    platform::log("horned-rat " HR_VERSION " (" HR_COMMIT ") loaded");
     for (const auto& warning : loaded.warnings) {
         platform::log("config: " + warning);
     }
