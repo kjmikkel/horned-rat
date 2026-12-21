@@ -32,9 +32,7 @@ MciCommand command(std::uint32_t device, unsigned msg, std::uint32_t flags = 0,
     return {device, msg, flags, callback, 0};
 }
 
-MciCommand open_returning(std::uint32_t opened) {
-    return {0, hr::core::kMciOpen, 0, 0, opened};
-}
+MciCommand open_returning(std::uint32_t opened) { return {0, hr::core::kMciOpen, 0, 0, opened}; }
 } // namespace
 
 TEST_CASE("an opened device is asked when the game is held", "[mci_tracker]") {

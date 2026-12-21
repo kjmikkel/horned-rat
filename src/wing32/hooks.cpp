@@ -456,9 +456,8 @@ void track_mci(core::MciTracker& tracker, const char* layer, MCIDEVICEID device,
     if (const char* name = mci_command_name(msg)) {
         platform::log(std::string("diag: ") + layer + "mciSendCommandA(" + std::to_string(device) +
                       ", " + name + ") -> " + std::to_string(result) +
-                      (msg == MCI_OPEN && result == 0
-                           ? ", device " + std::to_string(command.opened)
-                           : std::string()));
+                      (msg == MCI_OPEN && result == 0 ? ", device " + std::to_string(command.opened)
+                                                      : std::string()));
     }
     tracker.sent(command, result);
 }
@@ -467,8 +466,8 @@ MCIERROR WINAPI hook_mciSendCommandA(MCIDEVICEID device, UINT msg, DWORD_PTR fla
                                      DWORD_PTR param) {
     const MCIERROR result = mciSendCommandA(device, msg, flags, param); // wing32's own import
     platform::guarded(
-        "mciSendCommandA",
-        [&] { track_mci(g_winmm_mci, "", device, msg, flags, param, result); }, [] {});
+        "mciSendCommandA", [&] { track_mci(g_winmm_mci, "", device, msg, flags, param, result); },
+        [] {});
     return result;
 }
 
