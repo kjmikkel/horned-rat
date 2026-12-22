@@ -1,5 +1,6 @@
 #include "platform/dpi_context.h"
 #include "platform/presenter_window.h"
+#include "platform/window_subclass.h"
 #include "test_window.h"
 
 #include <catch2/catch_test_macros.hpp>
@@ -20,7 +21,11 @@ struct FakeInput final : hr::platform::PresenterInput {
     bool closed = false;
 
     void on_mouse(UINT msg, WPARAM, POINT client) override { mouse.push_back({msg, client}); }
-    void on_key(UINT msg, WPARAM, LPARAM) override { keys.push_back(msg); }
+    WPARAM handled_key = 0; // on_key reports this virtual key as handled
+    bool on_key(UINT msg, WPARAM wparam, LPARAM) override {
+        keys.push_back(msg);
+        return handled_key != 0 && wparam == handled_key;
+    }
     void on_close() override { closed = true; }
     int ticks = 0;
     void on_tick() override { ++ticks; }
@@ -198,6 +203,56 @@ TEST_CASE("Alt+Enter toggles borderless and is not passed on as a key", "[presen
     SendMessageA(window.hwnd(), WM_SYSKEYDOWN, VK_RETURN, alt);
     CHECK_FALSE(window.borderless());
     CHECK(input.keys == std::vector<UINT>{WM_SYSKEYDOWN}); // only the auto-repeat, which a2 drops
+}
+
+namespace {
+// The WM_SYSCOMMAND codes DefWindowProc sends (SC_KEYMENU) or posts (SC_CLOSE) for system keys.
+// Recorded and not passed on, so no modal menu loop starts and the window does not close.
+struct SysCommands {
+    std::vector<WPARAM> seen;
+    hr::platform::Subclass subclass;
+    explicit SysCommands(HWND window)
+        : subclass(window, [this](HWND w, UINT msg, WPARAM wparam, LPARAM lparam, WNDPROC next) {
+              if (msg == WM_SYSCOMMAND) {
+                  seen.push_back(wparam & 0xFFF0);
+                  return LRESULT{0};
+              }
+              return CallWindowProcA(next, w, msg, wparam, lparam);
+          }) {}
+    const std::vector<WPARAM>& after_posted() {
+        MSG msg;
+        while (PeekMessageA(&msg, nullptr, 0, 0, PM_REMOVE)) {
+            DispatchMessageA(&msg);
+        }
+        return seen;
+    }
+};
+} // namespace
+
+TEST_CASE("a system key the input handles does not reach DefWindowProc", "[presenter_window]") {
+    FakeInput input;
+    hr::platform::PresenterWindow window(input, {640, 480}, "test");
+    window.show();
+    SysCommands commands(window.hwnd());
+    const LPARAM up = (LPARAM{1} << 30) | (LPARAM{1} << 31);
+
+    SECTION("an F10 the input does not handle opens the menu (the check below can fail)") {
+        SendMessageA(window.hwnd(), WM_SYSKEYDOWN, VK_F10, 0);
+        SendMessageA(window.hwnd(), WM_SYSKEYUP, VK_F10, up);
+        CHECK(commands.after_posted() == std::vector<WPARAM>{SC_KEYMENU});
+    }
+    SECTION("an F10 the input handles (screenshot_key = F10) does not") {
+        input.handled_key = VK_F10;
+        SendMessageA(window.hwnd(), WM_SYSKEYDOWN, VK_F10, 0);
+        SendMessageA(window.hwnd(), WM_SYSKEYUP, VK_F10, up);
+        CHECK(commands.after_posted().empty());
+        CHECK(input.keys == std::vector<UINT>{WM_SYSKEYDOWN, WM_SYSKEYUP});
+    }
+    SECTION("Alt+F4 still closes the window while another key is handled") {
+        input.handled_key = VK_F10;
+        SendMessageA(window.hwnd(), WM_SYSKEYDOWN, VK_F4, LPARAM{1} << 29);
+        CHECK(commands.after_posted() == std::vector<WPARAM>{SC_CLOSE});
+    }
 }
 
 TEST_CASE("the presenter window is per-monitor DPI aware even from a DPI-unaware thread",

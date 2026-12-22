@@ -407,13 +407,13 @@ class Input final : public platform::PresenterInput {
             platform::post_mouse(g_glue, msg, wparam, root);
         }
     }
-    void on_key(UINT msg, WPARAM wparam, LPARAM lparam) override {
+    bool on_key(UINT msg, WPARAM wparam, LPARAM lparam) override {
         switch (core::screenshot_key_event(msg, wparam, lparam, settings().config.screenshot_key)) {
         case core::ShotKey::Take:
             g_shot_requested = true;
-            return;
+            return true;
         case core::ShotKey::Swallow:
-            return;
+            return true;
         case core::ShotKey::Pass:
             break;
         }
@@ -421,6 +421,7 @@ class Input final : public platform::PresenterInput {
         if (g_active && core::classify(msg, wparam) == core::Forward::Keyboard) {
             platform::post_key(g_glue, msg, wparam, lparam);
         }
+        return false; // the game may have it too; Windows keeps Alt+F4 and the system menu
     }
     void on_close() override {
         g_closing = true; // a held game thread must run to handle WM_CLOSE

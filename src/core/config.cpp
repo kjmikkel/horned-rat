@@ -207,7 +207,7 @@ log          = true        ; horned-rat.log
 game_debug   = true        ; capture the game's own OutputDebugStringA output
 message_census = false     ; log which messages the game's windows receive (diagnostics)
 screenshot_key = F11       ; saves the window and the game frame as PNGs: F1..F12 | none
-; (avoid F10, it opens the window menu mode, and F12, the debugger-break key)
+; (avoid F12, the debugger-break key)
 )ini";
 }
 
