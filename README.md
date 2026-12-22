@@ -24,7 +24,8 @@ Planning. See `docs/` as the design takes shape.
 `./tools/run-game.ps1 -GogDir '<GOG game folder>'` runs the patch from its own copy of the game in
 `build/game/`, leaving the GOG install untouched. `tools/install.ps1` is the installer for players.
 The first line of `horned-rat.log` shows the version and the git commit the DLL was built from
-(`-dirty` when the tree had changes, `unknown` without git).
+(`-dirty` when the tree had changes, untracked files included; `-status-unknown` when git could
+read the commit but not the tree's state; `unknown` without git).
 
 ## Legal
 

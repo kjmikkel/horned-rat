@@ -28,6 +28,27 @@ Describe 'run-game.ps1' {
         Get-Content (Join-Path $copy 'wing32_orig.dll') -Raw | Should -Be 'original wing'
     }
 
+    It 'with -NoStart, touches no registry and leaves an earlier run''s journal for the next start' {
+        $home_ = Join-Path $root 'home'
+        $journal = Join-Path $home_ '.horned-rat\registry-journal.json'
+        New-Item -ItemType Directory -Path (Split-Path $journal) -Force | Out-Null
+        # A dead launcher's journal; restoring it would fail loudly on the made-up key.
+        $text = '{"version":1,"launcher":"test-launcher","pid":2147483647,"processStart":"2026-12-19T15:00:00Z",' +
+            '"runDir":"C:\\copy","key":"Software\\HornedRatTest\\NoStart","values":{},"createdKeys":[]}'
+        [System.IO.File]::WriteAllText($journal, $text)
+        $saved = $env:USERPROFILE
+        try {
+            $env:USERPROFILE = $home_
+            & $RunGame -GogDir $fakeGameRoot -SourceDll $proxy -CopyDir $copy -NoStart -OriginalWingHash $fakeHash `
+                -WarningVariable warned -WarningAction SilentlyContinue | Out-Null
+        } finally {
+            $env:USERPROFILE = $saved
+        }
+        [System.IO.File]::ReadAllText($journal) | Should -BeExactly $text
+        "$journal.bad" | Should -Not -Exist
+        @($warned) | Should -HaveCount 0
+    }
+
     It 'accepts the WARFB folder itself' {
         & $RunGame -GogDir (Join-Path $fakeGameRoot 'WARFB') -SourceDll $proxy -CopyDir $copy -NoStart -OriginalWingHash $fakeHash | Out-Null
         Get-Content (Join-Path $copy 'wing32.dll') -Raw | Should -Be 'proxy wing'

@@ -1,14 +1,15 @@
 # Writes the generated header that tells the patch DLL which commit it was built from.
 #
-# Run at BUILD time by the hr_stamp target in src/wing32/CMakeLists.txt, not at configure time:
-# a configure-time stamp goes stale as soon as a commit is made without reconfiguring.
+# Run at BUILD time by the hr_stamp target (cmake/HrStamp.cmake), not at configure time: a
+# configure-time stamp goes stale as soon as a commit is made without reconfiguring.
 #
 #   cmake -DHR_SOURCE_DIR=<repo> -DHR_STAMP_FILE=<header to write> -P cmake/stamp.cmake
 #
 # HR_COMMIT is the 12-character short hash of HEAD, with "-dirty" appended when the working tree
-# has changes, or "unknown" when there is no git, no repository, or git fails (a source archive,
-# say). The header is rewritten only when its content changes, so an unchanged stamp does not
-# recompile anything.
+# has changes (untracked files count: `git status --porcelain` lists them), "-status-unknown"
+# appended when HEAD was read but `git status` failed, or "unknown" when there is no git, no
+# repository, or reading HEAD fails (a source archive, say). The header is rewritten only when its
+# content changes, so an unchanged stamp does not recompile anything.
 
 if(NOT HR_SOURCE_DIR OR NOT HR_STAMP_FILE)
   message(FATAL_ERROR "stamp.cmake needs -DHR_SOURCE_DIR and -DHR_STAMP_FILE")
@@ -30,7 +31,9 @@ if(HR_GIT_EXECUTABLE)
       RESULT_VARIABLE status_result
       OUTPUT_VARIABLE status_output
       ERROR_QUIET)
-    if(status_result EQUAL 0 AND NOT status_output STREQUAL "")
+    if(NOT status_result EQUAL 0)
+      string(APPEND commit "-status-unknown")
+    elseif(NOT status_output STREQUAL "")
       string(APPEND commit "-dirty")
     endif()
   endif()
