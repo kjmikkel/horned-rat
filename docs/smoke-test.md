@@ -88,8 +88,8 @@ The log item applies from A1 on. Later milestones add items here (window resizin
       can be answered, also after clicking another window and back.
 - [ ] Second monitor (if available): the presenter on the second monitor, the focus on the first;
       the game behaves as its `background` mode says.
-- [ ] `horned-rat.log`: no `access violation` lines from `WING32.dll` itself; the 10 s lines show
-      `slowest` below ~35 ms in normal play.
+- [ ] `horned-rat.log`: no `access violation` lines (the USER32 ones of issue #9 are fixed); the
+      10 s lines show `slowest` below ~35 ms in normal play.
 
 ### Stage B1 sharp 3D view (from B1.1)
 - [ ] `render_scale = auto` at 1280×960: the battle 3D view is visibly sharper than the rest of the

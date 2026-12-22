@@ -3,6 +3,7 @@
 #include "test_window.h"
 
 #include <catch2/catch_test_macros.hpp>
+#include <thread>
 
 using namespace hr::platform;
 
@@ -90,39 +91,118 @@ TEST_CASE("children are found and reached when the root window is hidden", "[chi
 }
 
 namespace {
-int g_done_calls = 0;
-HWND g_done_window = nullptr;
-ULONG_PTR g_done_data = 0;
+// Glue's part in these tests: answers send_set_cursor's message as the wing32 subclass does.
+SetCursorAnswer g_answer;
+int g_answers = 0;
+DWORD g_answered_on = 0;
+WNDPROC g_root_proc = nullptr;
 
-void CALLBACK record_done(HWND window, UINT msg, ULONG_PTR data, LRESULT) {
-    CHECK(msg == WM_SETCURSOR);
-    ++g_done_calls;
-    g_done_window = window;
-    g_done_data = data;
+LRESULT CALLBACK answering_proc(HWND window, UINT msg, WPARAM wparam, LPARAM lparam) {
+    if (msg == set_cursor_message()) {
+        g_answer = answer_set_cursor(wparam, lparam);
+        g_answered_on = GetCurrentThreadId();
+        ++g_answers;
+        return 0;
+    }
+    return CallWindowProcA(g_root_proc, window, msg, wparam, lparam);
 }
+
+void answer_in(HWND root) {
+    g_answer = {};
+    g_answers = 0;
+    g_answered_on = 0;
+    g_root_proc = reinterpret_cast<WNDPROC>(
+        SetWindowLongPtrA(root, GWLP_WNDPROC, reinterpret_cast<LONG_PTR>(&answering_proc)));
+}
+
+HCURSOR arrow() { return LoadCursorA(nullptr, MAKEINTRESOURCEA(32512)); }
 } // namespace
 
 TEST_CASE("send_set_cursor asks the child under the point, as Windows does before a click",
           "[child_input]") {
     Tree tree;
-    g_done_calls = 0;
+    answer_in(tree.root);
     // (65,55) in root is inside b: a starts at (50,40), b at (10,10) in a.
-    const HWND target = send_set_cursor(tree.root, POINT{65, 55}, WM_LBUTTONDOWN, &record_done, 42);
+    const HWND target = send_set_cursor(tree.root, POINT{65, 55}, WM_LBUTTONDOWN);
     CHECK(target == tree.b);
+    hr::test::pump();
     CHECK(got(tree.b, WM_SETCURSOR, reinterpret_cast<WPARAM>(tree.b),
               MAKELPARAM(HTCLIENT, WM_LBUTTONDOWN)));
-    hr::test::pump();
-    CHECK(g_done_calls == 1);
-    CHECK(g_done_window == tree.b);
-    CHECK(g_done_data == 42);
+    CHECK(g_answers == 1);
+    CHECK(g_answer.window == tree.b);
+    CHECK(g_answer.class_cursor == arrow());
 }
 
 TEST_CASE("send_set_cursor sends nothing while a window has mouse capture", "[child_input]") {
     Tree tree;
-    g_done_calls = 0;
+    answer_in(tree.root);
     SetCapture(tree.a);
-    CHECK(send_set_cursor(tree.root, POINT{65, 55}, WM_MOUSEMOVE, &record_done, 0) == nullptr);
+    CHECK(send_set_cursor(tree.root, POINT{65, 55}, WM_MOUSEMOVE) == nullptr);
     ReleaseCapture();
     hr::test::pump();
-    CHECK(g_done_calls == 0);
+    CHECK(g_answers == 0);
+}
+
+TEST_CASE("the game thread reads the class cursor before a click can close the window",
+          "[child_input]") {
+    // Issue #9: the presenter read the class cursor itself once the game had handled
+    // WM_SETCURSOR. By then the click posted after it could be closing the screen on the game
+    // thread, and USER32 read the class of the dying window: first-chance access violations in
+    // GetClassLongA, and no cursor (0 for a closed window).
+    const HANDLE ready = CreateEventA(nullptr, TRUE, FALSE, nullptr);
+    HWND root = nullptr;
+    HWND child = nullptr;
+    DWORD game_thread = 0;
+    std::thread game([&] {
+        game_thread = GetCurrentThreadId();
+        root = hr::test::make_window(100, 100, 300, 200);
+        child = hr::test::make_window(50, 40, 100, 80, root);
+        answer_in(root);
+        SetEvent(ready);
+        MSG msg;
+        while (GetMessageA(&msg, nullptr, 0, 0) > 0) {
+            DispatchMessageA(&msg);
+            if (msg.message == WM_LBUTTONUP) {
+                DestroyWindow(root); // the game closes the screen on the click
+                PostQuitMessage(0);
+            }
+        }
+    });
+    WaitForSingleObject(ready, INFINITE);
+    CHECK(send_set_cursor(root, POINT{55, 45}, WM_LBUTTONUP) == child);
+    post_mouse(root, WM_LBUTTONUP, 0, POINT{55, 45});
+    game.join();
+    CloseHandle(ready);
+    CHECK_FALSE(IsWindow(child));
+    CHECK(g_answers == 1);
+    CHECK(g_answered_on == game_thread);
+    CHECK(g_answer.window == child);
+    CHECK(g_answer.class_cursor == arrow());
+}
+
+TEST_CASE("answer_set_cursor leaves the class of another thread's window alone", "[child_input]") {
+    // Only the thread that owns a window can read its class without racing its DestroyWindow.
+    const HANDLE ready = CreateEventA(nullptr, TRUE, FALSE, nullptr);
+    HWND window = nullptr;
+    bool got_set_cursor = false;
+    std::thread other([&] {
+        window = hr::test::make_window(0, 0, 50, 50);
+        SetEvent(ready);
+        MSG msg;
+        while (GetMessageA(&msg, nullptr, 0, 0) > 0) {
+            DispatchMessageA(&msg);
+        }
+        got_set_cursor =
+            got(window, WM_SETCURSOR, reinterpret_cast<WPARAM>(window), MAKELPARAM(HTCLIENT, 0));
+        DestroyWindow(window);
+    });
+    WaitForSingleObject(ready, INFINITE);
+    const SetCursorAnswer answer =
+        answer_set_cursor(reinterpret_cast<WPARAM>(window), MAKELPARAM(HTCLIENT, 0));
+    PostThreadMessageA(GetThreadId(other.native_handle()), WM_QUIT, 0, 0);
+    other.join();
+    CloseHandle(ready);
+    CHECK(answer.window == window);
+    CHECK(answer.class_cursor == nullptr);
+    CHECK(got_set_cursor); // still sent, asynchronously, to its own thread
 }
