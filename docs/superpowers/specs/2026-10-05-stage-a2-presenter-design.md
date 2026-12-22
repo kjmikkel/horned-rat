@@ -146,15 +146,21 @@ synchronisation with the game's drawing).
   Windows applies in `DefWindowProc(WM_SETCURSOR)`. It also drives hover tooltips and similar
   effects from that message. Windows sends it only to the window under the real cursor, which is
   never a game window.
-  - Before each forwarded mouse message except the wheel, the presenter sends
-    `WM_SETCURSOR(child, MAKELPARAM(HTCLIENT, msg))` to the deepest game child under g with
-    `SendMessageCallbackA`. The send is asynchronous, so the presenter never blocks on the game
-    thread.
+  - Before each forwarded mouse message except the wheel, the presenter has the game thread send
+    `WM_SETCURSOR(child, MAKELPARAM(HTCLIENT, msg))` to the deepest game child under g: it sends
+    a registered message naming the child to `Glue` with `SendNotifyMessageA`. The send is
+    asynchronous, so the presenter never blocks on the game thread, and as a sent message it is
+    handled before the posted mouse message.
   - Nothing is sent while a game window has mouse capture.
-  - When the game has handled it, the presenter records the cursor the game wants: the one it
-    set with `SetCursor` meanwhile (a call counter in the hook changed), else the hit window's
-    class cursor (`GetClassLongPtrA(GCLP_HCURSOR)`, invisible to the IAT hook because
-    `DefWindowProc` sets it internally), else unchanged (`core::cursor_after_set_cursor`).
+  - The `Glue` subclass, on the game thread, sends `WM_SETCURSOR` to the child and records the
+    cursor the game wants: the one it set with `SetCursor` meanwhile (a call counter in the hook
+    changed), else the child's class cursor (`GetClassLongPtrA(GCLP_HCURSOR)`, invisible to the
+    IAT hook because `DefWindowProc` sets it internally), else unchanged
+    (`core::cursor_after_set_cursor`).
+  - The class is read on the game thread because only the thread that owns a window cannot race
+    its `DestroyWindow`. Read on the presenter thread after the game had answered, it caused
+    first-chance access violations in USER32 whenever the click that followed closed the window
+    (issue #9, `docs/re-notes/issue-9-user32-access-violations.md`).
 
 ### 5.4 Window state
 
@@ -367,6 +373,8 @@ A2.4 exit results (`a2-4-exit.md`):
   (taskbar / alt-tab, restore animation, "Not Responding" ghost).
 - Performance: ~600 frames / 10 s; the slowest frame is normally one refresh (~17 ms). Frames of
   45–63 ms occur only in `Present` at window or focus changes; accepted.
-- **Open:** one unreproduced missed hold, rare first-chance access violations inside USER32 (`a2-4-exit.md` §5).
+- **Open:** one unreproduced missed hold (`a2-4-exit.md` §5). Fixed since: the MCI pause that never
+  acted (calls go through GOG's `WINMS.dll`, issue #8) and the rare first-chance access violations
+  inside USER32 (issue #9).
 
 **Stage A2 is complete.**

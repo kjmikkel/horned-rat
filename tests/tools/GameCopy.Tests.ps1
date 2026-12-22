@@ -169,7 +169,15 @@ Describe 'Invoke-WithGameRegistry' {
         Remove-Item -Path "$TestDrive\journal.json*" -Force -ErrorAction SilentlyContinue
     }
 
+    BeforeAll {
+        # A live process that is not this one stands in for another launcher: a journal with this
+        # process's own pid is one it left itself.
+        $other = Start-Process -FilePath (Get-Process -Id $PID).Path -PassThru -WindowStyle Hidden `
+            -ArgumentList '-NoProfile', '-NonInteractive', '-Command', 'Start-Sleep -Seconds 600'
+    }
+
     AfterAll {
+        Stop-Process -Id $other.Id -Force -ErrorAction SilentlyContinue
         Remove-Item -LiteralPath 'HKCU:\Software\HornedRatTest' -Recurse -Force -ErrorAction SilentlyContinue
     }
 
@@ -352,13 +360,13 @@ Describe 'Invoke-WithGameRegistry' {
 
     It 'refuses to start when the journal''s launcher is alive' {
         Set-TestRegistryValue "HKCU:\$key\SaveDir" 'C:\copy\SAVE'
-        New-TestJournal -Path $journal -Key $key -Pid $PID -Start (Get-Process -Id $PID).StartTime -Values @{
+        New-TestJournal -Path $journal -Key $key -Pid $other.Id -Start $other.StartTime -Values @{
             SaveDir = @{ existed = $true; value = 'C:\gog\SAVE' }
         }
         $before = Get-Text $journal
         $state = @{ Ran = $false }
         { Invoke-WithGameRegistry -CopyDir $copy -Key $key -ScriptBlock { $state.Ran = $true } } |
-            Should -Throw "*another launcher (test-launcher, pid $PID) is running on this game; nothing was changed*"
+            Should -Throw "*another launcher (test-launcher, pid $($other.Id)) is running on this game; nothing was changed*"
         { Invoke-WithGameRegistry -CopyDir $copy -Key $key -ScriptBlock { $state.Ran = $true } } |
             Should -Throw "*If no launcher is running, delete '$journal'*"
         $state.Ran | Should -BeFalse
@@ -369,7 +377,7 @@ Describe 'Invoke-WithGameRegistry' {
 
     It 'a start time within two seconds still counts as the same process' {
         Set-TestRegistryValue "HKCU:\$key\SaveDir" 'C:\copy\SAVE'
-        New-TestJournal -Path $journal -Key $key -Pid $PID -Start (Get-Process -Id $PID).StartTime.AddSeconds(1.5) -Values @{
+        New-TestJournal -Path $journal -Key $key -Pid $other.Id -Start $other.StartTime.AddSeconds(1.5) -Values @{
             SaveDir = @{ existed = $true; value = 'C:\gog\SAVE' }
         }
         { Invoke-WithGameRegistry -CopyDir $copy -Key $key -ScriptBlock { 1 } } | Should -Throw '*another launcher*'
@@ -379,8 +387,8 @@ Describe 'Invoke-WithGameRegistry' {
         # Written raw, as the Python launcher might: no Z. pwsh 7 turns this into a [datetime] of Kind
         # Unspecified, which must not be read as local time (off by the UTC offset on any other zone).
         Set-TestRegistryValue "HKCU:\$key\SaveDir" 'C:\copy\SAVE'
-        $stamp = (Get-Process -Id $PID).StartTime.ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ss.fffffff', [cultureinfo]::InvariantCulture)
-        $raw = '{"version":1,"launcher":"test-launcher","pid":' + $PID + ',"processStart":"' + $stamp + '","runDir":"C:\\copy","key":"' +
+        $stamp = $other.StartTime.ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ss.fffffff', [cultureinfo]::InvariantCulture)
+        $raw = '{"version":1,"launcher":"test-launcher","pid":' + $other.Id + ',"processStart":"' + $stamp + '","runDir":"C:\\copy","key":"' +
             $key.Replace('\', '\\') + '","values":{"SaveDir":{"existed":true,"value":"C:\\gog\\SAVE"}},"createdKeys":[]}'
         New-Item -ItemType Directory -Path (Split-Path $journal) -Force | Out-Null
         [System.IO.File]::WriteAllText($journal, $raw, [System.Text.UTF8Encoding]::new($false))
@@ -411,13 +419,99 @@ Describe 'Invoke-WithGameRegistry' {
 
     It 'a pid that is alive but started at another time counts as dead' {
         Set-TestRegistryValue "HKCU:\$key\SaveDir" 'C:\copy\SAVE'
-        New-TestJournal -Path $journal -Key $key -Pid $PID -Start (Get-Process -Id $PID).StartTime.AddDays(-1) -Values @{
+        New-TestJournal -Path $journal -Key $key -Pid $other.Id -Start $other.StartTime.AddDays(-1) -Values @{
             SaveDir = @{ existed = $true; value = 'C:\gog\SAVE' }
         }
         Invoke-WithGameRegistry -CopyDir $copy -Key $key -ScriptBlock { 1 } -WarningVariable warned -WarningAction SilentlyContinue | Out-Null
         "$warned" | Should -BeLike '*restored the registry from an earlier run*'
         (Get-Item "HKCU:\$key\SaveDir").GetValue('') | Should -Be 'C:\gog\SAVE'
         $journal | Should -Not -Exist
+    }
+
+    It 'heals a journal this process left itself (its restore failed) instead of refusing' {
+        # Same pid, same start: no other launcher, only an earlier run in this shell.
+        Set-TestRegistryValue "HKCU:\$key\SaveDir" 'C:\copy\SAVE'
+        New-TestJournal -Path $journal -Key $key -Pid $PID -Start (Get-Process -Id $PID).StartTime -Values @{
+            SaveDir = @{ existed = $true; value = 'C:\gog\SAVE' }
+        }
+        $state = @{ Ran = $false }
+        Invoke-WithGameRegistry -CopyDir $copy -Key $key -ScriptBlock { $state.Ran = $true } `
+            -WarningVariable warned -WarningAction SilentlyContinue | Out-Null
+        $state.Ran | Should -BeTrue
+        "$warned" | Should -BeLike "*restored the registry from an earlier run (test-launcher, pid $PID)*"
+        (Get-Item "HKCU:\$key\SaveDir").GetValue('') | Should -Be 'C:\gog\SAVE'
+        $journal | Should -Not -Exist
+    }
+
+    It 'refuses a nested run in the same process and leaves the outer run alone' {
+        Set-TestRegistryValue "HKCU:\$key\SaveDir" 'C:\gog\SAVE'
+        $seen = Invoke-WithGameRegistry -CopyDir $copy -Key $key -ScriptBlock {
+            $message = try {
+                Invoke-WithGameRegistry -CopyDir $copy -Key $key -ScriptBlock { 'the inner run ran' }
+            } catch { $_.Exception.Message }
+            [pscustomobject]@{
+                Message    = $message
+                Redirected = (Get-Item "HKCU:\$key\SaveDir").GetValue('')
+                Journal    = Test-Path -LiteralPath $journal
+            }
+        }
+        $seen.Message | Should -BeLike '*already running in this process*nothing was changed*'
+        $seen.Redirected | Should -Be (Join-Path $copy 'SAVE')
+        $seen.Journal | Should -BeTrue
+        (Get-Item "HKCU:\$key\SaveDir").GetValue('') | Should -Be 'C:\gog\SAVE'
+        $journal | Should -Not -Exist
+    }
+
+    It 'writes through a temp file of its own, leaving another writer''s alone' {
+        # An older run-game.ps1, mid-write on the fixed name '<journal>.tmp', holds it open.
+        $foreign = "$journal.tmp"
+        Set-Content -LiteralPath $foreign -Value 'theirs' -NoNewline
+        $hold = [System.IO.File]::Open($foreign, 'Open', 'Read', 'None')
+        try {
+            $seen = Invoke-WithGameRegistry -CopyDir $copy -Key $key -ScriptBlock {
+                Get-Content -Raw -LiteralPath $journal | ConvertFrom-Json
+            }
+        } finally {
+            $hold.Dispose()
+        }
+        $seen.pid | Should -Be $PID
+        Get-Text $foreign | Should -Be 'theirs'
+        @(Get-ChildItem -LiteralPath $TestDrive -Filter 'journal.json.*.tmp') | Should -HaveCount 0
+    }
+
+    It 'names its temp file after its pid, as hr does, and changes nothing when it cannot write it' {
+        # hr sweeps '<journal>.<digits>.tmp' only once it is a minute old, so never one in use.
+        Set-TestRegistryValue "HKCU:\$key\SaveDir" 'C:\gog\SAVE'
+        $ours = "$journal.$PID.tmp"
+        Set-Content -LiteralPath $ours -Value 'held' -NoNewline
+        $hold = [System.IO.File]::Open($ours, 'Open', 'Read', 'None')
+        $state = @{ Ran = $false }
+        try {
+            { Invoke-WithGameRegistry -CopyDir $copy -Key $key -ScriptBlock { $state.Ran = $true } } |
+                Should -Throw '*cannot write the registry journal*nothing was changed*'
+        } finally {
+            $hold.Dispose()
+        }
+        $state.Ran | Should -BeFalse
+        (Get-Item "HKCU:\$key\SaveDir").GetValue('') | Should -Be 'C:\gog\SAVE'
+        $journal | Should -Not -Exist
+    }
+
+    It 'never replaces a journal another launcher wrote after the check, and changes nothing' {
+        # hr creates its journal in the instant between this run's check and its own write.
+        Set-TestRegistryValue "HKCU:\$key\SaveDir" 'C:\gog\SAVE'
+        New-TestJournal -Path $journal -Key $key -Pid $other.Id -Start $other.StartTime -Values @{
+            SaveDir = @{ existed = $true; value = 'C:\gog\SAVE' }
+        }
+        $before = Get-Text $journal
+        Mock -ModuleName GameCopy Read-RegistryJournal { $null }
+        $state = @{ Ran = $false }
+        { Invoke-WithGameRegistry -CopyDir $copy -Key $key -ScriptBlock { $state.Ran = $true } } |
+            Should -Throw '*another launcher wrote*while this one was starting; nothing was changed*'
+        $state.Ran | Should -BeFalse
+        Get-Text $journal | Should -Be $before
+        (Get-Item "HKCU:\$key\SaveDir").GetValue('') | Should -Be 'C:\gog\SAVE'
+        @(Get-ChildItem -LiteralPath $TestDrive -Filter 'journal.json.*.tmp') | Should -HaveCount 0
     }
 
     It 'moves an unreadable journal aside and carries on' {
@@ -482,13 +576,40 @@ Describe 'Invoke-WithGameRegistry' {
         Restore-RegistryFromJournal -JournalPath $journal | Should -BeNullOrEmpty
     }
 
-    It 'reads the golden file' {
-        $golden = Get-Content -Raw -LiteralPath (Join-Path $PSScriptRoot 'fixtures\registry-journal-v1.json') | ConvertFrom-Json
-        # The fixture names the real game key; never let a test act on it.
-        $golden.key | Should -Be 'Software\Mindscape\WarHammerFB'
-        $golden.key = $key
-        $golden.createdKeys = @($base, $key)
-        $golden | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath $journal
+    It 'the golden file has the bytes of hr''s copy' {
+        # The decompilation repo's tools/tests/fixtures/registry-journal-v1.json, LF line ends and
+        # all; .gitattributes keeps a checkout from turning them into CRLF.
+        Get-Hash (Join-Path $PSScriptRoot 'fixtures\registry-journal-v1.json') |
+            Should -Be '2076673784e26fb8d3bfea928ba7f5d601e8a417647492c8a8bedae76d04bc99'
+    }
+
+    It 'reads the golden file as it is' {
+        Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'fixtures\registry-journal-v1.json') -Destination $journal
+        $read = & (Get-Module GameCopy) { param($Path) Read-RegistryJournal -JournalPath $Path } $journal
+        $read.Launcher | Should -BeExactly 'run-game.ps1'
+        $read.Pid | Should -Be 1234
+        $read.ProcessStart.Kind | Should -Be ([DateTimeKind]::Utc)
+        $read.ProcessStart | Should -Be ([datetime]::new(2026, 12, 19, 15, 0, 0, [DateTimeKind]::Utc))
+        $read.RunDir | Should -BeExactly 'C:\copy'
+        $read.Key | Should -BeExactly 'Software\Mindscape\WarHammerFB'
+        @($read.Values.Keys) | Should -Be @('InstallDir', 'LocalDir')
+        $read.Values.InstallDir.Existed | Should -BeTrue
+        $read.Values.InstallDir.Value | Should -BeExactly 'C:\gog'
+        $read.Values.LocalDir.Existed | Should -BeFalse
+        $read.Values.LocalDir.Value | Should -BeNullOrEmpty
+        $read.CreatedKeys | Should -Be @('Software\Mindscape', 'Software\Mindscape\WarHammerFB')
+        "$journal.bad" | Should -Not -Exist
+    }
+
+    It 'restores from the golden file' {
+        # Its bytes as they are, except the real game key, which a test must never act on.
+        $text = [System.IO.File]::ReadAllText((Join-Path $PSScriptRoot 'fixtures\registry-journal-v1.json'))
+        $gameKey = '"Software\\Mindscape\\WarHammerFB"'
+        $gameParent = '"Software\\Mindscape"'
+        ([regex]::Matches($text, [regex]::Escape($gameKey))).Count | Should -Be 2
+        ([regex]::Matches($text, [regex]::Escape($gameParent))).Count | Should -Be 1
+        $text = $text.Replace($gameKey, '"' + $key.Replace('\', '\\') + '"').Replace($gameParent, '"' + $base.Replace('\', '\\') + '"')
+        [System.IO.File]::WriteAllText($journal, $text, [System.Text.UTF8Encoding]::new($false))
         Set-TestRegistryValue "HKCU:\$key\InstallDir" 'C:\copy'
         Set-TestRegistryValue "HKCU:\$key\LocalDir" 'C:\copy\FILE'
         Set-TestRegistryValue "HKCU:\$key\SaveDir" 'not in the journal'

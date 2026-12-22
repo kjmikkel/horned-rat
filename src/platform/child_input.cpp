@@ -67,17 +67,38 @@ HWND post_mouse(HWND root, UINT msg, WPARAM wparam, POINT root_client) {
     return hit.window;
 }
 
-HWND send_set_cursor(HWND root, POINT root_client, UINT mouse_msg, SENDASYNCPROC done,
-                     ULONG_PTR data) {
+HWND send_set_cursor(HWND root, POINT root_client, UINT mouse_msg) {
     if (thread_window(root, true) != nullptr) {
         return nullptr;
     }
     const HWND target = deepest_child_at(root, root_client).window;
-    if (!SendMessageCallbackA(target, WM_SETCURSOR, reinterpret_cast<WPARAM>(target),
-                              MAKELPARAM(HTCLIENT, mouse_msg), done, data)) {
+    if (!SendNotifyMessageA(root, set_cursor_message(), reinterpret_cast<WPARAM>(target),
+                            MAKELPARAM(HTCLIENT, mouse_msg))) {
         return nullptr;
     }
     return target;
+}
+
+UINT set_cursor_message() {
+    static const UINT msg = RegisterWindowMessageA("horned-rat.set_cursor");
+    return msg;
+}
+
+SetCursorAnswer answer_set_cursor(WPARAM wparam, LPARAM lparam) {
+    SetCursorAnswer answer;
+    answer.window = reinterpret_cast<HWND>(wparam);
+    if (GetWindowThreadProcessId(answer.window, nullptr) != GetCurrentThreadId()) {
+        // Also a window that is gone (thread 0).
+        SendNotifyMessageA(answer.window, WM_SETCURSOR, wparam, lparam);
+        return answer;
+    }
+    SendMessageA(answer.window, WM_SETCURSOR, wparam, lparam);
+    // The handler may have destroyed it; on its own thread the handle is then simply invalid.
+    if (IsWindow(answer.window)) {
+        answer.class_cursor =
+            reinterpret_cast<HCURSOR>(GetClassLongPtrA(answer.window, GCLP_HCURSOR));
+    }
+    return answer;
 }
 
 void post_key(HWND root, UINT msg, WPARAM wparam, LPARAM lparam) {
