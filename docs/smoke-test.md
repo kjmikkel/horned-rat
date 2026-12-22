@@ -87,6 +87,8 @@ The log item applies from A1 on. Later milestones add items here (window resizin
       buffers` line counts a device `through WINMS`, the patch paused it; 0 means the game did.
 - [ ] `background = pause`: stay away for 20 s or more; no small copy of the window appears at the
       top left of a monitor.
+- [ ] `background = pause`: on the first book screen after "new game", tap Alt once, then click
+      another window. The animations stop; the log shows `menu mode kept off` and `game held`.
 - [ ] Either mode: the game's own exit question (quitting through the curtain) stays in front and
       can be answered, also after clicking another window and back.
 - [ ] Second monitor (if available): the presenter on the second monitor, the focus on the first;

@@ -112,3 +112,62 @@ TEST_CASE("the game is held only when paused, unfocused and told so", "[input_ma
     CHECK_FALSE(hold_game(Background::Pause, true, false, false, false)); // not yet told
     CHECK_FALSE(hold_game(Background::Pause, true, false, true, true));   // closing
 }
+
+TEST_CASE("the game is told inactive once its WM_ACTIVATEAPP handler has returned", "[input_map]") {
+    ActivationTold told;
+    CHECK_FALSE(told.inactive());
+    told.begin(true);
+    CHECK_FALSE(told.inactive()); // still in the game's handler: its music may still play
+    told.end();
+    CHECK(told.inactive());
+    told.begin(false);
+    CHECK(told.inactive());
+    told.end();
+    CHECK_FALSE(told.inactive());
+}
+
+TEST_CASE("a nested WM_ACTIVATEAPP does not change what the game was told (#10)", "[input_map]") {
+    ActivationTold told;
+    // Inactive inside an active handler: the outer handler resumes the music after the inner one.
+    told.begin(false);
+    told.begin(true);
+    told.end();
+    CHECK_FALSE(told.inactive()); // not one message too early
+    told.end();
+    CHECK_FALSE(told.inactive());
+
+    // Active inside an inactive handler: the outer handler pauses the music after the inner one.
+    told.begin(true);
+    told.begin(false);
+    told.end();
+    CHECK_FALSE(told.inactive()); // the outer handler has not returned yet
+    told.end();
+    CHECK(told.inactive());
+
+    // Two deep, then back out.
+    told.begin(false);
+    told.begin(true);
+    told.begin(false);
+    told.end();
+    told.end();
+    CHECK(told.inactive()); // unchanged until the outermost handler returns
+    told.end();
+    CHECK_FALSE(told.inactive());
+}
+
+TEST_CASE("the hidden game window never enters keyboard menu mode (#7)", "[input_map]") {
+    CHECK(blocks_menu_mode(true, kWmSysCommand, kScKeyMenu));
+    CHECK(blocks_menu_mode(true, kWmSysCommand, kScKeyMenu | 0x0002)); // low four bits are Windows'
+    CHECK_FALSE(blocks_menu_mode(false, kWmSysCommand, kScKeyMenu));   // vanilla: its menu works
+    CHECK_FALSE(blocks_menu_mode(true, kWmSysCommand, 0xF060u));       // SC_CLOSE still closes
+    CHECK_FALSE(blocks_menu_mode(true, kWmKeyDown, kScKeyMenu));
+}
+
+TEST_CASE("an unmatched end of a WM_ACTIVATEAPP handler changes nothing", "[input_map]") {
+    ActivationTold told;
+    told.end();
+    CHECK_FALSE(told.inactive());
+    told.begin(true);
+    told.end();
+    CHECK(told.inactive()); // the stray end did not leave the depth below zero
+}

@@ -64,6 +64,7 @@ std::atomic<bool> g_app_active{true};
 // background = pause (core::hold_game): the game has handled WM_ACTIVATEAPP(FALSE); the user
 // closed the presenter; the thread that owns Glue; signalled to re-check a held game thread.
 std::atomic<bool> g_told_inactive{false};
+core::ActivationTold g_told; // feeds g_told_inactive; touched by glue_proc on the game thread only
 std::atomic<bool> g_closing{false};
 std::atomic<DWORD> g_game_thread{0};
 std::atomic<int> g_held_threads{0}; // game threads held right now
@@ -283,6 +284,10 @@ LRESULT glue_proc(HWND window, UINT msg, WPARAM wparam, LPARAM lparam, WNDPROC o
             }
         }
     }
+    if (core::blocks_menu_mode(g_active, msg, wparam)) {
+        platform::log("presenter: the game window's menu mode kept off (SC_KEYMENU)");
+        return 0;
+    }
     if (msg == WM_DESTROY) {
         g_active = false;
         g_stop = true;
@@ -295,10 +300,14 @@ LRESULT glue_proc(HWND window, UINT msg, WPARAM wparam, LPARAM lparam, WNDPROC o
         PostQuitMessage(0);
         return result;
     }
+    if (msg == WM_ACTIVATEAPP) {
+        g_told.begin(g_active && wparam == FALSE);
+    }
     const LRESULT result = CallWindowProcA(original, window, msg, wparam, lparam);
     if (msg == WM_ACTIVATEAPP) {
-        // After the game's handler: it has stopped its music before the thread is held.
-        g_told_inactive = g_active && wparam == FALSE;
+        // After the game's outermost handler: it has stopped its music before the thread is held.
+        g_told.end();
+        g_told_inactive = g_told.inactive();
     }
     if (g_active && msg == WM_ACTIVATE && GetForegroundWindow() == window) {
         // The invisible window is the foreground window (e.g. picked in alt-tab before it became

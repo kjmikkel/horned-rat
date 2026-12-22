@@ -173,6 +173,13 @@ synchronisation with the game's drawing).
   - Once the game has handled the inactive `WM_ACTIVATEAPP`, every game thread entering
     `PeekMessageA` / `GetMessageA` is held there until the application is active again or closing.
     Sent messages are still handled while held, so no other thread ever waits on the game.
+  - If a `WM_ACTIVATEAPP` arrives while the game is still in its handler for another, only the
+    outermost handler counts, once it has returned (`core::ActivationTold`, issue #10).
+  - `Glue` never enters keyboard menu mode while the presenter runs: the subclass drops
+    `WM_SYSCOMMAND(SC_KEYMENU)` (`core::blocks_menu_mode`). `Glue` is its thread's active window,
+    so a forwarded Alt tap, F10 or Alt+letter would start USER32's modal menu loop, which fetches
+    the game thread's messages itself, past the hooks: the game was never held and its timer
+    animations ran on (issue #7). The menu cannot be seen while `Glue` is hidden.
   - While held, the game's clocks stand still, and its sound effects, MCI devices and MIDI streams
     are paused (§5.8). On return it carries on where it stopped.
 - While hidden, `Glue` is a tool window (`WS_EX_TOOLWINDOW`): no taskbar entry, not in alt-tab. If
@@ -373,8 +380,6 @@ A2.4 exit results (`a2-4-exit.md`):
   (taskbar / alt-tab, restore animation, "Not Responding" ghost).
 - Performance: ~600 frames / 10 s; the slowest frame is normally one refresh (~17 ms). Frames of
   45–63 ms occur only in `Present` at window or focus changes; accepted.
-- **Open:** one unreproduced missed hold (`a2-4-exit.md` §5). Fixed since: the MCI pause that never
-  acted (calls go through GOG's `WINMS.dll`, issue #8) and the rare first-chance access violations
-  inside USER32 (issue #9).
+- **Open:** one missed hold (its likely cause, menu mode, is closed off: issue #7).
 
 **Stage A2 is complete.**
