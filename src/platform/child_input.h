@@ -20,13 +20,27 @@ ChildHit deepest_child_at(HWND root, POINT root_client);
 HWND post_mouse(HWND root, UINT msg, WPARAM wparam, POINT root_client);
 
 // Windows sends WM_SETCURSOR to the window under the real cursor before each mouse message; under
-// the presenter that is never a game window. This sends it asynchronously
-// (SendMessageCallbackA) to the deepest child under `root_client`, with HTCLIENT and
-// `mouse_msg`. Once root's thread has handled it, `done(window, WM_SETCURSOR, data, result)` runs
-// on the calling thread while it pumps messages. Like Windows, it sends nothing while a window of
-// root's thread has mouse capture. Returns the window it was sent to, else nullptr.
-HWND send_set_cursor(HWND root, POINT root_client, UINT mouse_msg, SENDASYNCPROC done,
-                     ULONG_PTR data);
+// the presenter that is never a game window. This has root's thread send it to the deepest child
+// under `root_client`, with HTCLIENT and `mouse_msg`: it sends set_cursor_message() to `root`
+// without waiting (SendNotifyMessageA), and root's window procedure passes that on to
+// answer_set_cursor. Like Windows, it sends nothing while a window of root's thread has mouse
+// capture. Returns the child it is meant for, else nullptr.
+HWND send_set_cursor(HWND root, POINT root_client, UINT mouse_msg);
+
+// The message send_set_cursor sends to root (registered, so no game message has its number).
+UINT set_cursor_message();
+
+struct SetCursorAnswer {
+    HWND window = nullptr;          // the child WM_SETCURSOR was sent to
+    HCURSOR class_cursor = nullptr; // its class cursor after handling it; nullptr if unknown
+};
+
+// Root's window procedure, for set_cursor_message(): sends WM_SETCURSOR to the child and then
+// reads its class cursor, both on the thread that owns the child. Read from another thread, the
+// class of a window that thread is destroying can vanish under USER32 (first-chance access
+// violations in GetClassLongA, issue #9). Another thread's window gets WM_SETCURSOR without
+// waiting, and no class cursor.
+SetCursorAnswer answer_set_cursor(WPARAM wparam, LPARAM lparam);
 
 // Posts a keyboard message to the focus window of root's thread, else to `root`.
 void post_key(HWND root, UINT msg, WPARAM wparam, LPARAM lparam);

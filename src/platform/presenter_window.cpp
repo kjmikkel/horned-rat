@@ -152,16 +152,19 @@ LRESULT CALLBACK PresenterWindow::proc(HWND window, UINT msg, WPARAM wparam, LPA
             self->set_borderless(!self->borderless_);
             return 0;
         }
-        self->input_.on_key(msg, wparam, lparam);
+        [[fallthrough]];
+    case WM_SYSKEYUP:
+        if (self->input_.on_key(msg, wparam, lparam)) {
+            return 0; // the input's own key (screenshot_key = F10 must not open the menu)
+        }
         break; // DefWindowProc keeps Alt+F4 and the system menu working
     case WM_SYSCHAR:
         if (wparam == '\r') {
             return 0; // Alt+Enter: no beep
         }
-        self->input_.on_key(msg, wparam, lparam);
-        break;
-    case WM_SYSKEYUP:
-        self->input_.on_key(msg, wparam, lparam);
+        if (self->input_.on_key(msg, wparam, lparam)) {
+            return 0;
+        }
         break;
     case WM_CLOSE:
         self->input_.on_close();

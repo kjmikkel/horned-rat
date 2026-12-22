@@ -1,0 +1,3 @@
+# The registry journal's golden file must keep the bytes of the decompilation repo's copy
+# (tools/tests/fixtures/registry-journal-v1.json there): no line-end conversion.
+tests/tools/fixtures/registry-journal-v1.json -text

@@ -1,10 +1,12 @@
 #include "platform/dpi_context.h"
 #include "platform/presenter_window.h"
+#include "platform/window_subclass.h"
 #include "test_window.h"
 
 #include <catch2/catch_test_macros.hpp>
 
 #include <cstdlib>
+#include <optional>
 #include <vector>
 
 namespace {
@@ -19,7 +21,11 @@ struct FakeInput final : hr::platform::PresenterInput {
     bool closed = false;
 
     void on_mouse(UINT msg, WPARAM, POINT client) override { mouse.push_back({msg, client}); }
-    void on_key(UINT msg, WPARAM, LPARAM) override { keys.push_back(msg); }
+    WPARAM handled_key = 0; // on_key reports this virtual key as handled
+    bool on_key(UINT msg, WPARAM wparam, LPARAM) override {
+        keys.push_back(msg);
+        return handled_key != 0 && wparam == handled_key;
+    }
     void on_close() override { closed = true; }
     int ticks = 0;
     void on_tick() override { ++ticks; }
@@ -199,6 +205,56 @@ TEST_CASE("Alt+Enter toggles borderless and is not passed on as a key", "[presen
     CHECK(input.keys == std::vector<UINT>{WM_SYSKEYDOWN}); // only the auto-repeat, which a2 drops
 }
 
+namespace {
+// The WM_SYSCOMMAND codes DefWindowProc sends (SC_KEYMENU) or posts (SC_CLOSE) for system keys.
+// Recorded and not passed on, so no modal menu loop starts and the window does not close.
+struct SysCommands {
+    std::vector<WPARAM> seen;
+    hr::platform::Subclass subclass;
+    explicit SysCommands(HWND window)
+        : subclass(window, [this](HWND w, UINT msg, WPARAM wparam, LPARAM lparam, WNDPROC next) {
+              if (msg == WM_SYSCOMMAND) {
+                  seen.push_back(wparam & 0xFFF0);
+                  return LRESULT{0};
+              }
+              return CallWindowProcA(next, w, msg, wparam, lparam);
+          }) {}
+    const std::vector<WPARAM>& after_posted() {
+        MSG msg;
+        while (PeekMessageA(&msg, nullptr, 0, 0, PM_REMOVE)) {
+            DispatchMessageA(&msg);
+        }
+        return seen;
+    }
+};
+} // namespace
+
+TEST_CASE("a system key the input handles does not reach DefWindowProc", "[presenter_window]") {
+    FakeInput input;
+    hr::platform::PresenterWindow window(input, {640, 480}, "test");
+    window.show();
+    SysCommands commands(window.hwnd());
+    const LPARAM up = (LPARAM{1} << 30) | (LPARAM{1} << 31);
+
+    SECTION("an F10 the input does not handle opens the menu (the check below can fail)") {
+        SendMessageA(window.hwnd(), WM_SYSKEYDOWN, VK_F10, 0);
+        SendMessageA(window.hwnd(), WM_SYSKEYUP, VK_F10, up);
+        CHECK(commands.after_posted() == std::vector<WPARAM>{SC_KEYMENU});
+    }
+    SECTION("an F10 the input handles (screenshot_key = F10) does not") {
+        input.handled_key = VK_F10;
+        SendMessageA(window.hwnd(), WM_SYSKEYDOWN, VK_F10, 0);
+        SendMessageA(window.hwnd(), WM_SYSKEYUP, VK_F10, up);
+        CHECK(commands.after_posted().empty());
+        CHECK(input.keys == std::vector<UINT>{WM_SYSKEYDOWN, WM_SYSKEYUP});
+    }
+    SECTION("Alt+F4 still closes the window while another key is handled") {
+        input.handled_key = VK_F10;
+        SendMessageA(window.hwnd(), WM_SYSKEYDOWN, VK_F4, LPARAM{1} << 29);
+        CHECK(commands.after_posted() == std::vector<WPARAM>{SC_CLOSE});
+    }
+}
+
 TEST_CASE("the presenter window is per-monitor DPI aware even from a DPI-unaware thread",
           "[presenter_window]") {
     hr::platform::ScopedDpiContext unaware(DPI_AWARENESS_CONTEXT_UNAWARE);
@@ -234,8 +290,49 @@ TEST_CASE("over the client area the window shows the input's cursor; nullptr sho
     SetCursor(system_cursor(kArrow));
 }
 
+namespace {
+struct CursorSeen {
+    bool in_client = false;
+    HCURSOR shown = nullptr; // what refresh_cursor left, starting from the arrow
+};
+
+bool cursor_is_at(POINT at) {
+    POINT now{};
+    return GetCursorPos(&now) && now.x == at.x && now.y == at.y;
+}
+
+// Puts the real cursor at `at` and asks the window about it. The real cursor, and the windows
+// under it, are shared with the user and every other program, another test run's topmost window
+// included, so an attempt counts only when the cursor stayed at `at` and the window under it
+// stayed `under` (any window, when nullptr) while it ran. Empty when no attempt counted.
+std::optional<CursorSeen> seen_at(hr::platform::PresenterWindow& window, POINT at, HWND under) {
+    for (int attempt = 0; attempt < 20; ++attempt) {
+        if (attempt > 0) {
+            Sleep(50);
+        }
+        if (!SetCursorPos(at.x, at.y) || !cursor_is_at(at)) {
+            continue;
+        }
+        const HWND before = WindowFromPoint(at);
+        if (under != nullptr && before != under) {
+            continue;
+        }
+        CursorSeen seen;
+        seen.in_client = hr::platform::cursor_in_client(window.hwnd());
+        SetCursor(system_cursor(kArrow));
+        window.refresh_cursor();
+        seen.shown = GetCursor();
+        if (cursor_is_at(at) && WindowFromPoint(at) == before) {
+            return seen;
+        }
+    }
+    return std::nullopt;
+}
+} // namespace
+
 TEST_CASE("cursor_in_client and refresh_cursor follow the real cursor", "[presenter_window]") {
     FakeInput input;
+    input.shown = system_cursor(kCross);
     hr::platform::PresenterWindow window(input, {320, 240}, "test");
     window.show();
     SetWindowPos(window.hwnd(), HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
@@ -247,24 +344,16 @@ TEST_CASE("cursor_in_client and refresh_cursor follow the real cursor", "[presen
     GetWindowRect(window.hwnd(), &frame);
     const POINT outside{frame.left - 10, frame.top - 10};
 
-    POINT now{};
-    if (!SetCursorPos(inside.x, inside.y) || !GetCursorPos(&now) || now.x != inside.x ||
-        now.y != inside.y) {
-        SetCursorPos(saved.x, saved.y);
-        SKIP("the real cursor cannot be moved on this desktop");
-    }
-    CHECK(hr::platform::cursor_in_client(window.hwnd()));
-    input.shown = system_cursor(kCross);
-    SetCursor(system_cursor(kArrow));
-    window.refresh_cursor();
-    CHECK(GetCursor() == system_cursor(kCross));
-
-    SetCursorPos(outside.x, outside.y);
-    CHECK_FALSE(hr::platform::cursor_in_client(window.hwnd()));
-    SetCursor(system_cursor(kArrow));
-    window.refresh_cursor();
-    CHECK(GetCursor() == system_cursor(kArrow));
+    const auto in = seen_at(window, inside, window.hwnd());
+    const auto out = seen_at(window, outside, nullptr);
     SetCursorPos(saved.x, saved.y);
+    if (!in || !out) {
+        SKIP("the real cursor cannot be moved, or would not stay put, on this desktop");
+    }
+    CHECK(in->in_client);
+    CHECK(in->shown == system_cursor(kCross));
+    CHECK_FALSE(out->in_client);
+    CHECK(out->shown == system_cursor(kArrow));
 }
 
 TEST_CASE("thread_in_this_process tells our threads from others", "[presenter_window]") {

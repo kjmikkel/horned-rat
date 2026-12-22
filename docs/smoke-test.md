@@ -20,9 +20,9 @@ result of each item in the PR or release notes. Never commit game logs or screen
 - [ ] `horned-rat.log` exists in `build/game/` and has no `exception` lines.
 - [ ] The game's registry folders (`HKCU\Software\Mindscape\WarHammerFB`) point at GOG again after
       the run, and `%USERPROFILE%\.horned-rat\registry-journal.json` is gone. While the game runs
-      that file holds the values to restore; if the launcher is killed, the next start of
-      `run-game.ps1` restores from it (a warning says so) or refuses when that launcher is still
-      running.
+      that file holds the values to restore; if the launcher is killed, the next `run-game.ps1`
+      that starts the game restores from it (a warning says so) or refuses when that launcher is
+      still running. `-NoStart` touches no registry and leaves the file for that next start.
 - [ ] Player installer: copy GOG's `WARFB` folder elsewhere (no `wing32_orig.dll` in it), run
       `./tools/install.ps1 -GameDir <that copy>`, then `-Uninstall`; check the DLLs are swapped and
       then restored. Do not launch the scratch exe: it would read GOG's folders via the registry.
@@ -90,8 +90,8 @@ The log item applies from A1 on. Later milestones add items here (window resizin
       can be answered, also after clicking another window and back.
 - [ ] Second monitor (if available): the presenter on the second monitor, the focus on the first;
       the game behaves as its `background` mode says.
-- [ ] `horned-rat.log`: no `access violation` lines from `WING32.dll` itself; the 10 s lines show
-      `slowest` below ~35 ms in normal play.
+- [ ] `horned-rat.log`: no `access violation` lines (the USER32 ones of issue #9 are fixed); the
+      10 s lines show `slowest` below ~35 ms in normal play.
 
 ### Stage B1 sharp 3D view (from B1.1)
 - [ ] `render_scale = auto` at 1280×960: the battle 3D view is visibly sharper than the rest of the
@@ -127,4 +127,6 @@ The log item applies from A1 on. Later milestones add items here (window resizin
 - [ ] Holding F11 saves one shot only, and the game never sees the key.
 - [ ] `screenshot_key = none`: F11 reaches the game, nothing is saved, no `shot:` line. The log
       shows `presenter: screenshot key none` at start (`F11` by default).
-- [ ] Do not bind F10 or F12: F10 opens the window's menu mode, and F12 is the debugger-break key.
+- [ ] `screenshot_key = F10`: F10 saves a shot and the window does not enter menu mode (the
+      picture keeps moving, the next click reaches the game). Alt+F4 still closes the window.
+      Do not bind F12, the debugger-break key.

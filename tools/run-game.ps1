@@ -17,7 +17,8 @@ param(
 
     [string] $CopyDir = (Join-Path $PSScriptRoot '..\build\game'),
 
-    # Stop after mirroring the game and installing the patch.
+    # Stop after mirroring the game and installing the patch. Touches no registry: a journal left by
+    # a killed run stays for the next run that starts the game, which restores from it.
     [switch] $NoStart,
 
     # SHA-256 of the original WinG wing32.dll. Overridable for tests only.

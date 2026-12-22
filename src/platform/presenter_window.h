@@ -11,7 +11,10 @@ class PresenterInput {
   public:
     virtual ~PresenterInput() = default;
     virtual void on_mouse(UINT msg, WPARAM wparam, POINT client) = 0;
-    virtual void on_key(UINT msg, WPARAM wparam, LPARAM lparam) = 0;
+    // True when the key was the owner's alone (the screenshot key): a system key is then not
+    // passed on to DefWindowProc, so F10 does not open the window menu. False for every other
+    // key, forwarded or not, so Alt+F4 and the system menu keep working.
+    virtual bool on_key(UINT msg, WPARAM wparam, LPARAM lparam) = 0;
     virtual void on_close() = 0;
     // Every 15 ms while the user moves or resizes the window: Windows runs a modal loop then, so
     // the owner's own loop does not run.
