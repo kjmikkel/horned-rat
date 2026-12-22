@@ -118,8 +118,8 @@ The ini was restored to its original content after run 3.
 ## 5. Open items
 
 - **Missed hold on the first book screen** (test round 6): the game handled `WM_ACTIVATEAPP 0` but was never held, and kept drawing. Not reproduced after `5d017ae`; the hypothesis (another thread) was refuted. The hold logs its thread, so a repeat can be diagnosed.
-- **Music in test round 4** that the MIDI hooks did not see: unexplained, not seen since `6192f96`.
-- **The MCI pause has never acted:** `MIDI.DLL` sends its MCI commands through GOG's `WINMS.dll`, and only open and close pass the hooked `WINMM` import. The game pauses its own menu music on deactivation, so nothing is audible. Hooking `WINMS.dll`'s imports would close the gap if needed.
+- **Music in test round 4** that the MIDI hooks did not see: unexplained, not seen since `6192f96`. **Explained (issue #8):** `MIDI.DLL`'s tunes play on MIDI streams inside GOG's `WINMS.dll`; that round had no MIDI hooks yet, and `6192f96` hooks WINMS's streams too.
+- **The MCI pause has never acted:** `MIDI.DLL` sends its MCI commands through GOG's `WINMS.dll`, and only open and close pass the hooked `WINMM` import. The game pauses its own menu music on deactivation, so nothing is audible. Hooking `WINMS.dll`'s imports would close the gap if needed. **Resolved (issue #8):** `MIDI.DLL`'s MCI calls to `WINMS.dll` are hooked, and its devices paused and resumed there.
 - **First-chance access violations in USER32** on the presenter thread (about one per hour, e.g. reading 0x0 at `USER32.dll+0x263FC` under `dxgi.dll`). Windows handles them itself; no effect seen. Logged by the access-violation log, which stops after 5.
 - **Nested activation handling:** if the game's `WM_ACTIVATEAPP` handler re-entered, `g_told_inactive` could be stale for one message. Not seen; noted.
 - Carried from A2.3: æ/ø/å cannot be typed (accepted); a brief small cursor flash at exit.

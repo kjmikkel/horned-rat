@@ -82,6 +82,9 @@ The log item applies from A1 on. Later milestones add items here (window resizin
 - [ ] `background = pause`: alt-tab away in a battle, the books menu and a briefing video. While
       away the game is frozen and silent (effects, music, video sound); on return it carries on
       where it stopped, without jumping ahead, and video and sound stay in sync.
+- [ ] `background = pause`: alt-tab away from a menu while its music plays, and back. The music
+      stops and carries on, and still repeats when the tune ends. If the log's `stopped ... sound
+      buffers` line counts a device `through WINMS`, the patch paused it; 0 means the game did.
 - [ ] `background = pause`: stay away for 20 s or more; no small copy of the window appears at the
       top left of a monitor.
 - [ ] Either mode: the game's own exit question (quitting through the curtain) stays in front and

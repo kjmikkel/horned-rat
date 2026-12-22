@@ -14,6 +14,7 @@
 #include "platform/guard.h"
 #include "platform/iat_hook.h"
 #include "platform/log.h"
+#include "platform/mci_control.h"
 #include "platform/modules.h"
 #include "platform/vtable_patch.h"
 #include "wing32/a2.h"
@@ -373,7 +374,9 @@ core::MciTracker g_winmm_mci;
 core::MciTracker g_winms_mci;
 core::PlaybackPause g_stream_pause;
 
-using MciSend = MCIERROR(WINAPI*)(MCIDEVICEID, UINT, DWORD_PTR, DWORD_PTR);
+using platform::MciControl;
+using platform::MciLayer;
+using platform::MciSend;
 
 // WINMS.dll's own mciSendCommandA (its export, not a hooked import slot); null without WINMS.
 MciSend winms_mciSendCommandA() {
@@ -387,31 +390,6 @@ MciSend winms_mciSendCommandA() {
     }
     return send;
 }
-
-class MciControl final : public core::PlaybackPause::Control {
-  public:
-    MciControl(MciSend send, const core::MciTracker& tracker) : send_(send), tracker_(tracker) {}
-
-    bool pause_if_playing(std::uintptr_t id) override {
-        const auto device = static_cast<MCIDEVICEID>(id);
-        MCI_STATUS_PARMS status{};
-        status.dwItem = MCI_STATUS_MODE;
-        return send_(device, MCI_STATUS, MCI_STATUS_ITEM, reinterpret_cast<DWORD_PTR>(&status)) ==
-                   0 &&
-               status.dwReturn == MCI_MODE_PLAY && send_(device, MCI_PAUSE, 0, 0) == 0;
-    }
-    void resume(std::uintptr_t id) override {
-        const auto device = static_cast<MCIDEVICEID>(id);
-        const core::MciTracker::Play play = tracker_.last_play(device);
-        MCI_PLAY_PARMS params{};
-        params.dwCallback = play.callback;
-        send_(device, MCI_PLAY, play.notify ? MCI_NOTIFY : 0, reinterpret_cast<DWORD_PTR>(&params));
-    }
-
-  private:
-    MciSend send_;
-    const core::MciTracker& tracker_;
-};
 
 class StreamControl final : public core::PlaybackPause::Control {
   public:
@@ -1187,16 +1165,17 @@ void pause_game_sounds(bool paused) {
     DirectSoundControl control;
     if (paused) {
         const auto counts = g_sound_pause.pause(control);
-        // WINMS first: it passes the devices it does not play itself on to WINMM, whose hook then
-        // sees them paused.
+        // WINMM first: a device WINMS only passes on is paused and resumed there, and WINMS then
+        // reports it as paused (platform::MciControl).
+        MciControl winmm(MciLayer::Winmm, &mciSendCommandA, g_winmm_mci);
+        const int winmm_devices = g_winmm_mci.pause(winmm);
         int winms_devices = 0;
         if (const MciSend send = winms_mciSendCommandA()) {
-            MciControl winms(send, g_winms_mci);
+            MciControl winms(MciLayer::Winms, send, g_winms_mci);
             winms_devices = g_winms_mci.pause(winms);
         }
-        MciControl winmm(&mciSendCommandA, g_winmm_mci);
         StreamControl streams;
-        const int devices = g_winmm_mci.pause(winmm) + winms_devices;
+        const int devices = winmm_devices + winms_devices;
         const int midi = g_stream_pause.pause(streams);
         platform::log("presenter: stopped " + std::to_string(counts.stopped) + " of " +
                       std::to_string(counts.known) + " known sound buffers, paused " +
@@ -1205,10 +1184,10 @@ void pause_game_sounds(bool paused) {
     } else {
         g_sound_pause.resume(control);
         if (const MciSend send = winms_mciSendCommandA()) {
-            MciControl winms(send, g_winms_mci);
+            MciControl winms(MciLayer::Winms, send, g_winms_mci);
             g_winms_mci.resume(winms);
         }
-        MciControl winmm(&mciSendCommandA, g_winmm_mci);
+        MciControl winmm(MciLayer::Winmm, &mciSendCommandA, g_winmm_mci);
         StreamControl streams;
         g_winmm_mci.resume(winmm);
         g_stream_pause.resume(streams);
