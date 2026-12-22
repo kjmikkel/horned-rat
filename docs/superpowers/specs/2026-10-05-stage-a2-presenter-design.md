@@ -368,7 +368,8 @@ A2.4 exit results (`a2-4-exit.md`):
   (taskbar / alt-tab, restore animation, "Not Responding" ghost).
 - Performance: ~600 frames / 10 s; the slowest frame is normally one refresh (~17 ms). Frames of
   45–63 ms occur only in `Present` at window or focus changes; accepted.
-- **Open:** one unreproduced missed hold, the MCI pause that never acts (calls go through GOG's
+- **Open:** one missed hold (its likely cause, menu mode, is closed off: issue #7),
+  the MCI pause that never acts (calls go through GOG's
   `WINMS.dll`), rare first-chance access violations inside USER32 (`a2-4-exit.md` §5).
 
 **Stage A2 is complete.**
