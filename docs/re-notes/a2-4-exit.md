@@ -118,8 +118,9 @@ The ini was restored to its original content after run 3.
 ## 5. Open items
 
 - **Missed hold on the first book screen** (test round 6): the game handled `WM_ACTIVATEAPP 0` but was never held, and kept drawing. Not reproduced after `5d017ae`; the hypothesis (another thread) was refuted. The hold logs its thread, so a repeat can be diagnosed.
+  - Later (issue #7): the round 6 log pins every input of the hold, so the game thread fetched its messages past the hooks. A forwarded Alt tap does that: it puts `Glue`, its thread's active window, into USER32's menu loop, which dispatches the book screen's `WM_TIMER` itself. `Glue` no longer enters menu mode while the presenter runs.
 - **Music in test round 4** that the MIDI hooks did not see: unexplained, not seen since `6192f96`.
 - **The MCI pause has never acted:** `MIDI.DLL` sends its MCI commands through GOG's `WINMS.dll`, and only open and close pass the hooked `WINMM` import. The game pauses its own menu music on deactivation, so nothing is audible. Hooking `WINMS.dll`'s imports would close the gap if needed.
 - **First-chance access violations in USER32** on the presenter thread (about one per hour, e.g. reading 0x0 at `USER32.dll+0x263FC` under `dxgi.dll`). Windows handles them itself; no effect seen. Logged by the access-violation log, which stops after 5. **Resolved (issue #9):** the presenter read the class cursor of a window the game thread was destroying; see `issue-9-user32-access-violations.md`.
-- **Nested activation handling:** if the game's `WM_ACTIVATEAPP` handler re-entered, `g_told_inactive` could be stale for one message. Not seen; noted.
+- **Nested activation handling:** if the game's `WM_ACTIVATEAPP` handler re-entered, `g_told_inactive` could be stale for one message. Not seen; noted. Later (issue #10): only the outermost handler counts (`core::ActivationTold`).
 - Carried from A2.3: æ/ø/å cannot be typed (accepted); a brief small cursor flash at exit.

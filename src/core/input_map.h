@@ -17,6 +17,8 @@ inline constexpr unsigned kWmChar = 0x0102;
 inline constexpr unsigned kWmSysKeyDown = 0x0104;
 inline constexpr unsigned kWmSysKeyUp = 0x0105;
 inline constexpr unsigned kWmSysChar = 0x0106;
+inline constexpr unsigned kWmSysCommand = 0x0112;
+inline constexpr std::uintptr_t kScKeyMenu = 0xF100;
 inline constexpr unsigned kWmMouseMove = 0x0200;
 inline constexpr unsigned kWmLButtonDown = 0x0201;
 inline constexpr unsigned kWmLButtonUp = 0x0202;
@@ -74,5 +76,37 @@ std::uintptr_t game_activation(Background background, unsigned message, std::uin
 // the game has handled the inactive messages (`told_inactive`), so it can stop its music first.
 bool hold_game(Background background, bool presenter_active, bool app_active, bool told_inactive,
                bool closing);
+
+// What the game has been told by WM_ACTIVATEAPP, for hold_game's `told_inactive` (game thread
+// only). begin() before the game's handler, end() after it. A handler can nest: a WM_ACTIVATEAPP
+// sent while the game is in its handler for another. Only the outermost handler counts, once it
+// has returned: it runs last, so its music pause or resume is the one that sticks (#10).
+class ActivationTold {
+  public:
+    void begin(bool inactive) {
+        if (depth_++ == 0) {
+            outer_inactive_ = inactive;
+        }
+    }
+    void end() {
+        if (depth_ > 0 && --depth_ == 0) {
+            inactive_ = outer_inactive_;
+        }
+    }
+    bool inactive() const { return inactive_; }
+
+  private:
+    int depth_ = 0;
+    bool outer_inactive_ = false;
+    bool inactive_ = false;
+};
+
+// True for the SC_KEYMENU that would put the hidden game window into keyboard menu mode while
+// the presenter runs: an Alt tap, F10 or Alt+letter the presenter forwarded. The game window is
+// its thread's active window, so the mode would start, and USER32's menu loop fetches the
+// thread's messages itself, past the PeekMessageA / GetMessageA hooks: background = pause could
+// not hold the game, and its timer animations ran on while it was away (#7). Nobody can see that
+// menu anyway; in vanilla (presenter not active) it works as before.
+bool blocks_menu_mode(bool presenter_active, unsigned message, std::uintptr_t wparam);
 
 } // namespace hr::core

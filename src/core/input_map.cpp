@@ -73,4 +73,9 @@ bool hold_game(Background background, bool presenter_active, bool app_active, bo
            !closing;
 }
 
+bool blocks_menu_mode(bool presenter_active, unsigned message, std::uintptr_t wparam) {
+    // The low four bits of a WM_SYSCOMMAND are Windows' own.
+    return presenter_active && message == kWmSysCommand && (wparam & 0xFFF0) == kScKeyMenu;
+}
+
 } // namespace hr::core

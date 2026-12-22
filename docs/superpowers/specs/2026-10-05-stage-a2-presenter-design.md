@@ -173,6 +173,13 @@ synchronisation with the game's drawing).
   - Once the game has handled the inactive `WM_ACTIVATEAPP`, every game thread entering
     `PeekMessageA` / `GetMessageA` is held there until the application is active again or closing.
     Sent messages are still handled while held, so no other thread ever waits on the game.
+  - If a `WM_ACTIVATEAPP` arrives while the game is still in its handler for another, only the
+    outermost handler counts, once it has returned (`core::ActivationTold`, issue #10).
+  - `Glue` never enters keyboard menu mode while the presenter runs: the subclass drops
+    `WM_SYSCOMMAND(SC_KEYMENU)` (`core::blocks_menu_mode`). `Glue` is its thread's active window,
+    so a forwarded Alt tap, F10 or Alt+letter would start USER32's modal menu loop, which fetches
+    the game thread's messages itself, past the hooks: the game was never held and its timer
+    animations ran on (issue #7). The menu cannot be seen while `Glue` is hidden.
   - While held, the game's clocks stand still, and its sound effects, MCI devices and MIDI streams
     are paused (§5.8). On return it carries on where it stopped.
 - While hidden, `Glue` is a tool window (`WS_EX_TOOLWINDOW`): no taskbar entry, not in alt-tab. If
@@ -252,7 +259,10 @@ synchronisation with the game's drawing).
   `GetStatus` reports them as playing).
 - **Music:** MCI devices (`mciSendCommandA`) and MIDI streams (`midiStream*`) are tracked
   (`core::PlaybackPause`) and paused while held. An MCI device resumes with the game's own end
-  notification, for its tune repeats.
+  notification, for its tune repeats. `MIDI.DLL` imports its MCI functions from GOG's `WINMS.dll`,
+  which plays sequencer devices itself on MIDI streams of its own and passes the rest to WINMM; its
+  device ids are its own. So MCI is tracked per layer (`core::MciTracker`, one for WINMM and one
+  for `WINMS.dll`), and each layer's devices are paused through that layer (issue #8).
 - **Diagnostics that stay:** a first-chance access-violation log (`platform::AccessViolationLog`,
   first 5, with module+offset and stack), since the game exits with its own handler's code; the
   hold logs its thread and the counts of paused buffers, devices and streams; the performance
@@ -367,8 +377,7 @@ A2.4 exit results (`a2-4-exit.md`):
   (taskbar / alt-tab, restore animation, "Not Responding" ghost).
 - Performance: ~600 frames / 10 s; the slowest frame is normally one refresh (~17 ms). Frames of
   45–63 ms occur only in `Present` at window or focus changes; accepted.
-- **Open:** one unreproduced missed hold, the MCI pause that never acts (calls go through GOG's
-  `WINMS.dll`), rare first-chance access violations inside USER32 (`a2-4-exit.md` §5; cause
-  found and fixed in issue #9).
+- **Open:** one missed hold (its likely cause, menu mode, is closed off: issue #7), and
+  the MCI pause that never acts (calls go through GOG's `WINMS.dll`).
 
 **Stage A2 is complete.**
