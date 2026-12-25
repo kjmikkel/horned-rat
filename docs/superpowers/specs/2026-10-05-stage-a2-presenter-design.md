@@ -262,7 +262,10 @@ synchronisation with the game's drawing).
   notification, for its tune repeats. `MIDI.DLL` imports its MCI functions from GOG's `WINMS.dll`,
   which plays sequencer devices itself on MIDI streams of its own and passes the rest to WINMM; its
   device ids are its own. So MCI is tracked per layer (`core::MciTracker`, one for WINMM and one
-  for `WINMS.dll`), and each layer's devices are paused through that layer (issue #8).
+  for `WINMS.dll`), and each layer's devices are paused through that layer (issue #8). WINMS plays a
+  paused tune on only by `MCI_RESUME`: its `MCI_PLAY` then does nothing but returns 0. Any command
+  with a parameter block replaces the tune's notification window, so the status query passes the
+  game's (`platform::MciControl`).
 - **Diagnostics that stay:** a first-chance access-violation log (`platform::AccessViolationLog`,
   first 5, with module+offset and stack), since the game exits with its own handler's code; the
   hold logs its thread and the counts of paused buffers, devices and streams; the performance
@@ -377,7 +380,6 @@ A2.4 exit results (`a2-4-exit.md`):
   (taskbar / alt-tab, restore animation, "Not Responding" ghost).
 - Performance: ~600 frames / 10 s; the slowest frame is normally one refresh (~17 ms). Frames of
   45–63 ms occur only in `Present` at window or focus changes; accepted.
-- **Open:** one missed hold (its likely cause, menu mode, is closed off: issue #7), and
-  the MCI pause that never acts (calls go through GOG's `WINMS.dll`).
+- **Open:** one missed hold (its likely cause, menu mode, is closed off: issue #7).
 
 **Stage A2 is complete.**
